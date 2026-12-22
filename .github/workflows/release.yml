@@ -23,6 +23,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -39,6 +40,9 @@ jobs:
 
       - name: Build universal DMG
         run: npx tauri build --target universal-apple-darwin --bundles dmg,app
+        env:
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: rust-lld
+          CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER: rust-lld
 
       - name: Upload macOS installer
         uses: actions/upload-artifact@v4
@@ -58,6 +62,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -70,8 +75,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # 用 rust-lld 链接器加速（MSVC 默认 link.exe 链接较慢）
       - name: Build NSIS installer
         run: npx tauri build --bundles nsis
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
