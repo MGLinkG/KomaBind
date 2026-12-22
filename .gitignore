@@ -1,0 +1,18 @@
+# 依赖
+node_modules/
+# 前端构建产物
+dist/
+dist-ssr/
+# Rust / Tauri 构建产物
+src-tauri/target/
+# gen 为构建时生成，但 schemas 被 capabilities 的 $schema 引用，纳入版本管理
+src-tauri/gen/*
+!src-tauri/gen/schemas/
+# 日志与临时文件
+*.log
+.DS_Store
+Thumbs.db
+# 编辑器
+.vscode/*
+!.vscode/extensions.json
+.idea/
