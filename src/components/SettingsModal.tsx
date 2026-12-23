@@ -20,6 +20,7 @@ import {
   RefreshIcon,
 } from "./Icons";
 import Switch from "./Switch";
+import appLogo from "@/assets/KomaBind-icon.png";
 
 export type SettingsPage = "appearance" | "performance" | "cache" | "about" | "update";
 
@@ -522,9 +523,13 @@ export default function SettingsModal({
             {page === "about" && (
               <div className="about-pane">
                 <div className="about-hero">
-                  <div className="about-logo" aria-hidden="true">
-                    ▦
-                  </div>
+                  <img
+                    className="about-logo"
+                    src={appLogo}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                  />
                   <div className="about-name">
                     KomaBind <span className="about-ver">v{version}</span>
                   </div>
@@ -581,9 +586,13 @@ export default function SettingsModal({
 
             {page === "update" && (
               <div className="update-pane">
-                <div className="about-logo" aria-hidden="true">
-                  ▦
-                </div>
+                <img
+                  className="about-logo"
+                  src={appLogo}
+                  alt=""
+                  aria-hidden="true"
+                  draggable={false}
+                />
                 <div className="update-hero-title">当前版本 v{version}</div>
                 <div className="update-hero-desc">
                   更新会直接在应用内下载、校验签名并安装，无需手动下载安装包。

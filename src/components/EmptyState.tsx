@@ -1,3 +1,5 @@
+import appLogo from "@/assets/KomaBind-icon.png";
+
 interface EmptyStateProps {
   onScan: () => void;
   onCreateTask: () => void;
@@ -6,7 +8,7 @@ interface EmptyStateProps {
 export default function EmptyState({ onScan, onCreateTask }: EmptyStateProps) {
   return (
     <div className="empty-state">
-      <div className="big">▦</div>
+      <img className="big" src={appLogo} alt="" aria-hidden="true" draggable={false} />
       <h3>把散页漫画收成一本 CBZ</h3>
       <p>
         扫描文件夹：每个子目录自动成为一本，批量打包。

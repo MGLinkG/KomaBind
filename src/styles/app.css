@@ -2063,15 +2063,13 @@ select {
   text-align: center;
 }
 .about-logo {
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, var(--primary), var(--secondary));
-  color: #fff;
-  font-size: 26px;
-  box-shadow: var(--shadow-primary);
+  width: 68px;
+  height: 68px;
+  display: block;
+  border-radius: 15px;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.24));
+  user-select: none;
+  -webkit-user-drag: none;
 }
 .about-name {
   display: flex;
@@ -2701,13 +2699,13 @@ select {
   padding: var(--space-10);
 }
 .empty-state .big {
-  width: 72px;
-  height: 72px;
-  border-radius: 20px;
-  background: var(--primary-soft);
-  display: grid;
-  place-items: center;
-  font-size: 32px;
+  width: 84px;
+  height: 84px;
+  display: block;
+  border-radius: 19px;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.22));
+  user-select: none;
+  -webkit-user-drag: none;
 }
 .empty-state h3 {
   color: var(--text);
