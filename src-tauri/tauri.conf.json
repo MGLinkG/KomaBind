@@ -37,6 +37,7 @@
     "targets": ["app", "nsis"],
     "resources": {
       "../LICENSE": "licenses/LICENSE.txt",
+      "../DISCLAIMER.md": "licenses/DISCLAIMER.md",
       "../THIRD-PARTY-LICENSES.md": "licenses/THIRD-PARTY-LICENSES.md"
     },
     "icon": [
@@ -49,7 +50,8 @@
     "windows": {
       "nsis": {
         "languages": ["SimpChinese"],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "nsis/installer-hooks.nsh"
       }
     },
     "macOS": {

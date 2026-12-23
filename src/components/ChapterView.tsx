@@ -5,36 +5,51 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
   DndContext,
   DragOverlay,
   PointerSensor,
   pointerWithin,
-  useDraggable,
   useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { SortableContext, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import ImageViewer from "./ImageViewer";
 import { useT } from "@/i18n";
 import {
   chapterColorIndex,
   chapterRangeLabel,
+  defaultChapterName,
+  movePagesNearTarget,
   pagesOfChapter,
+  reorderGroupPages,
   unassignedPages,
   type ChapterMoveTarget,
 } from "@/lib/chapters";
+import { splitFilename } from "@/lib/filename";
 import { useThumbnailSrc } from "@/lib/thumbnails";
-import { PencilIcon, TrashIcon } from "./Icons";
-import type { Chapter, ComicTask, PageImage } from "@/types";
+import type { CropScope } from "@/lib/crop";
+import type { ChapterViewerScope } from "@/lib/chapterViewerScope";
+import { PencilIcon, PlusIcon, TrashIcon } from "./Icons";
+import type { Chapter, ComicTask, CropRect, PageImage } from "@/types";
 
 const CHAPTER_DROP_PREFIX = "chapter:";
 const UNASSIGNED_DROP_ID = "unassigned";
+const NEW_CHAPTER_DROP_ID = "new-chapter";
+/** 在「未分组」上悬停多久后触发「松开新建一话」。 */
+const NEW_CHAPTER_DWELL_MS = 800;
 
 const chapterDropId = (chapterId: string) => `${CHAPTER_DROP_PREFIX}${chapterId}`;
+
+type DropSide = "before" | "after";
 
 /** 当前拖拽会话：单页拖拽或已选多页整组拖拽。 */
 interface DragState {
@@ -62,7 +77,19 @@ interface ChapterViewProps {
   selectMode: boolean;
   selectedPaths: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
-  onMovePages: (paths: string[], target: ChapterMoveTarget) => void;
+  onMovePages: (paths: string[], target: ChapterMoveTarget, nextPages?: PageImage[]) => void;
+  /** 组内拖拽排序后的整本页序 */
+  onReorderPages: (pages: PageImage[]) => void;
+  onRemovePage: (index: number) => void;
+  onRenamePage: (index: number, newStem: string) => void;
+  onCropPage: (index: number, crop: CropRect | null, scope: CropScope) => void;
+  /** 拖拽新建话：name 为默认话名，paths 为拖入的页面 */
+  onCreateChapterFromDrag: (name: string, paths: string[]) => void;
+  /** 新建后需要自动进入话名编辑的话 id */
+  pendingRenameId: string | null;
+  onPendingRenameConsumed: () => void;
+  /** 查看大图时的左右翻页范围（设置 → 更多选项） */
+  viewerScope: ChapterViewerScope;
   onRenameChapter: (id: string, name: string) => void;
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
@@ -74,50 +101,135 @@ interface ChapterViewProps {
 interface ChapterThumbProps {
   page: PageImage;
   label: string;
+  /** 整本页序中的 1 起页码（用于无障碍标签） */
+  pageNumber: number;
   selectable: boolean;
   selected: boolean;
   picked: boolean;
   dragDisabled: boolean;
+  dropClass: string;
   onSelect: (path: string, shiftKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
+  onOpen: (path: string) => void;
+  onRemove: (path: string) => void;
+  onRename: (path: string, newStem: string) => void;
 }
 
-/** 分话视图里的缩略图：使用已预热的 512px 缩略图，可拖拽、可在选择模式勾选。 */
+/**
+ * 分话视图缩略图：使用已预热的 512px 缩略图。
+ * 支持组内拖拽排序、双击打开查看器、悬停重命名/删除；选择模式下点击勾选。
+ */
 function ChapterThumb({
   page,
   label,
+  pageNumber,
   selectable,
   selected,
   picked,
   dragDisabled,
+  dropClass,
   onSelect,
   shouldIgnoreClick,
+  onOpen,
+  onRemove,
+  onRename,
 }: ChapterThumbProps) {
   const t = useT();
   const src = useThumbnailSrc(page.path, page.crop);
   const [broken, setBroken] = useState(false);
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: page.path,
     disabled: dragDisabled,
     data: { path: page.path },
   });
 
+  const { stem, ext } = splitFilename(page.filename);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef(false);
+
   useEffect(() => {
     setBroken(false);
   }, [page.path]);
 
-  const handleClick = (shiftKey: boolean) => {
+  useEffect(() => {
+    if (!editing) return;
+    const el = inputRef.current;
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  }, [editing]);
+
+  // 进入选择模式时结束重命名，避免输入框与勾选操作冲突
+  useEffect(() => {
+    if (!selectable || !editing) return;
+    doneRef.current = true;
+    setEditing(false);
+  }, [selectable, editing]);
+
+  const startRename = () => {
+    if (selectable || dragDisabled) return;
+    doneRef.current = false;
+    setDraft(stem);
+    setEditing(true);
+  };
+
+  const commitRename = () => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    setEditing(false);
+    let next = draft.trim();
+    if (ext && next.toLowerCase().endsWith(ext.toLowerCase())) {
+      next = next.slice(0, next.length - ext.length).trim();
+    }
+    if (!next || next === stem) return;
+    onRename(page.path, next);
+  };
+
+  const cancelRename = () => {
+    doneRef.current = true;
+    setEditing(false);
+  };
+
+  const onRenameKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitRename();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancelRename();
+    }
+  };
+
+  const handleClick = (e: ReactMouseEvent<HTMLElement>) => {
     if (!selectable || shouldIgnoreClick()) return;
-    onSelect(page.path, shiftKey);
+    const target = e.target as HTMLElement;
+    if (target.closest("button, input")) return;
+    onSelect(page.path, e.shiftKey);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (!selectable) return;
-    if (e.key === "Enter" || e.key === " ") {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    if (selectable) {
       e.preventDefault();
-      handleClick(e.shiftKey);
+      if (!shouldIgnoreClick()) onSelect(page.path, e.shiftKey);
+    } else if (e.key === "Enter" && !shouldIgnoreClick()) {
+      e.preventDefault();
+      onOpen(page.path);
     }
   };
+
+  const title = selectable
+    ? t(
+        selected
+          ? "{{name}}（点击取消选择，拖动可移动归属）"
+          : "{{name}}（点击选择，拖动可移动归属）",
+        { name: page.filename },
+      )
+    : t("{{name}}（双击查看大图，拖动可排序或移动归属）", { name: page.filename });
 
   const className = [
     "cg-thumb",
@@ -125,6 +237,7 @@ function ChapterThumb({
     selected ? "selected" : "",
     picked ? "picked" : "",
     isDragging ? "dragging" : "",
+    dropClass,
   ]
     .filter(Boolean)
     .join(" ");
@@ -132,23 +245,20 @@ function ChapterThumb({
   return (
     <figure
       ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
       className={className}
-      title={
-        selectable
-          ? t(
-              selected
-                ? "{{name}}（点击取消选择，拖动可移动归属）"
-                : "{{name}}（点击选择，拖动可移动归属）",
-              { name: page.filename },
-            )
-          : t("{{name}}（拖到其他话或未分组）", { name: page.filename })
-      }
-      onClick={(e) => handleClick(e.shiftKey)}
+      title={title}
+      onClick={handleClick}
       onKeyDown={handleKeyDown}
-      {...attributes}
-      {...listeners}
     >
-      <div className="cg-thumb-img">
+      <div
+        className="cg-thumb-img"
+        {...attributes}
+        {...listeners}
+        onDoubleClick={() => {
+          if (!selectable && !shouldIgnoreClick()) onOpen(page.path);
+        }}
+      >
         {broken ? (
           <span className="cg-broken" aria-hidden="true">
             🖼
@@ -170,8 +280,75 @@ function ChapterThumb({
             {selected ? "✓" : ""}
           </span>
         )}
+        {!selectable && (
+          <span className="cg-actions">
+            <button
+              type="button"
+              className="cg-act"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                startRename();
+              }}
+              disabled={dragDisabled}
+              title={t("重命名")}
+              aria-label={t("重命名第 {{n}} 页：{{filename}}", {
+                n: pageNumber,
+                filename: page.filename,
+              })}
+            >
+              <PencilIcon size={12} />
+            </button>
+            <button
+              type="button"
+              className="cg-act cg-act-del"
+              onPointerDown={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(page.path);
+              }}
+              disabled={dragDisabled}
+              title={t("删除")}
+              aria-label={t("删除第 {{n}} 页：{{filename}}", {
+                n: pageNumber,
+                filename: page.filename,
+              })}
+            >
+              <TrashIcon size={12} />
+            </button>
+          </span>
+        )}
       </div>
-      <figcaption>{page.filename}</figcaption>
+      {editing ? (
+        <span className="rename-wrap cg-rename-wrap">
+          <input
+            ref={inputRef}
+            className="rename-input"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitRename}
+            onKeyDown={onRenameKeyDown}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            aria-label={t("重命名第 {{n}} 页", { n: pageNumber })}
+          />
+          {ext && <span className="rename-ext">{ext}</span>}
+        </span>
+      ) : (
+        <figcaption
+          title={page.filename}
+          onDoubleClick={(e) => {
+            if (selectable) return;
+            e.stopPropagation();
+            startRename();
+          }}
+        >
+          {page.filename}
+        </figcaption>
+      )}
     </figure>
   );
 }
@@ -187,11 +364,17 @@ function ChapterGroup({
   selectedPaths,
   dragPaths,
   dropInfo,
+  overThumb,
   onSelect,
   shouldIgnoreClick,
+  onOpen,
+  onRemove,
+  onRename,
   onRenameChapter,
   onRemoveChapter,
   onExportChapter,
+  autoRename,
+  onAutoRenameConsumed,
 }: {
   chapter: Chapter;
   colorIndex: number;
@@ -202,11 +385,17 @@ function ChapterGroup({
   selectedPaths: Set<string>;
   dragPaths: Set<string>;
   dropInfo: DropInfo | null;
+  overThumb: { path: string; cls: string } | null;
   onSelect: (path: string, shiftKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
+  onOpen: (path: string) => void;
+  onRemove: (path: string) => void;
+  onRename: (path: string, newStem: string) => void;
   onRenameChapter: (id: string, name: string) => void;
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
+  autoRename: boolean;
+  onAutoRenameConsumed: () => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
@@ -226,6 +415,7 @@ function ChapterGroup({
     () => pagesOfChapter(task.pages, chapter),
     [task.pages, chapter],
   );
+  const groupItems = useMemo(() => groupPages.map((p) => p.path), [groupPages]);
 
   useEffect(() => {
     if (!editing) return;
@@ -235,6 +425,15 @@ function ChapterGroup({
       el.select();
     }
   }, [editing]);
+
+  // 拖拽新建话后自动进入话名编辑（只触发一次，由父层清理 pendingRenameId）
+  useEffect(() => {
+    if (!autoRename) return;
+    doneRef.current = false;
+    setDraft(chapter.name);
+    setEditing(true);
+    onAutoRenameConsumed();
+  }, [autoRename, chapter.name, onAutoRenameConsumed]);
 
   // 进入分话选择模式时结束话名编辑，避免输入框与勾选操作冲突
   useEffect(() => {
@@ -346,27 +545,37 @@ function ChapterGroup({
       {groupPages.length === 0 ? (
         <div className="cg-empty">{t("这一话没有页面")}</div>
       ) : (
-        <div className="cg-thumbs">
-          {groupPages.map((page) => (
-            <ChapterThumb
-              key={page.path}
-              page={page}
-              label={String((indexMap.get(page.path) ?? 0) + 1).padStart(3, "0")}
-              selectable={selecting}
-              selected={selectedPaths.has(page.path)}
-              picked={dragPaths.has(page.path)}
-              dragDisabled={busy}
-              onSelect={onSelect}
-              shouldIgnoreClick={shouldIgnoreClick}
-            />
-          ))}
-        </div>
+        <SortableContext items={groupItems} strategy={rectSortingStrategy}>
+          <div className="cg-thumbs">
+            {groupPages.map((page) => {
+              const gi = indexMap.get(page.path) ?? 0;
+              return (
+                <ChapterThumb
+                  key={page.path}
+                  page={page}
+                  label={String(gi + 1).padStart(3, "0")}
+                  pageNumber={gi + 1}
+                  selectable={selecting}
+                  selected={selectedPaths.has(page.path)}
+                  picked={dragPaths.has(page.path)}
+                  dragDisabled={busy}
+                  dropClass={overThumb?.path === page.path ? overThumb.cls : ""}
+                  onSelect={onSelect}
+                  shouldIgnoreClick={shouldIgnoreClick}
+                  onOpen={onOpen}
+                  onRemove={onRemove}
+                  onRename={onRename}
+                />
+              );
+            })}
+          </div>
+        </SortableContext>
       )}
     </section>
   );
 }
 
-/** 未分组区域：始终渲染，既是页面容器也是拖拽移出话的放置目标。 */
+/** 未分组区域：既是页面容器也是拖拽移出话的放置目标；悬停片刻可触发新建话。 */
 function UnassignedGroup({
   pages,
   indexMap,
@@ -375,8 +584,13 @@ function UnassignedGroup({
   selectedPaths,
   dragPaths,
   dropInfo,
+  overThumb,
+  newChapterArmed,
   onSelect,
   shouldIgnoreClick,
+  onOpen,
+  onRemove,
+  onRename,
 }: {
   pages: PageImage[];
   indexMap: Map<string, number>;
@@ -385,8 +599,13 @@ function UnassignedGroup({
   selectedPaths: Set<string>;
   dragPaths: Set<string>;
   dropInfo: DropInfo | null;
+  overThumb: { path: string; cls: string } | null;
+  newChapterArmed: boolean;
   onSelect: (path: string, shiftKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
+  onOpen: (path: string) => void;
+  onRemove: (path: string) => void;
+  onRename: (path: string, newStem: string) => void;
 }) {
   const t = useT();
   const dropTarget = useMemo<ChapterMoveTarget>(() => ({ type: "unassigned" }), []);
@@ -394,7 +613,14 @@ function UnassignedGroup({
     id: UNASSIGNED_DROP_ID,
     data: { target: dropTarget },
   });
-  const dropClass = isOver ? (dropInfo?.noop ? " drop-noop" : " drop-target") : "";
+  const items = useMemo(() => pages.map((p) => p.path), [pages]);
+  const dropClass = isOver
+    ? newChapterArmed
+      ? " drop-new"
+      : dropInfo?.noop
+        ? " drop-noop"
+        : " drop-target"
+    : "";
   const showDropHint = isOver && dropInfo !== null;
 
   return (
@@ -420,23 +646,58 @@ function UnassignedGroup({
           {t("暂无未分组页面，可将页面拖到此处移出话")}
         </div>
       ) : (
-        <div className="cg-thumbs">
-          {pages.map((page) => (
-            <ChapterThumb
-              key={page.path}
-              page={page}
-              label={String((indexMap.get(page.path) ?? 0) + 1).padStart(3, "0")}
-              selectable={selecting}
-              selected={selectedPaths.has(page.path)}
-              picked={dragPaths.has(page.path)}
-              dragDisabled={busy}
-              onSelect={onSelect}
-              shouldIgnoreClick={shouldIgnoreClick}
-            />
-          ))}
-        </div>
+        <SortableContext items={items} strategy={rectSortingStrategy}>
+          <div className="cg-thumbs">
+            {pages.map((page) => {
+              const gi = indexMap.get(page.path) ?? 0;
+              return (
+                <ChapterThumb
+                  key={page.path}
+                  page={page}
+                  label={String(gi + 1).padStart(3, "0")}
+                  pageNumber={gi + 1}
+                  selectable={selecting}
+                  selected={selectedPaths.has(page.path)}
+                  picked={dragPaths.has(page.path)}
+                  dragDisabled={busy}
+                  dropClass={overThumb?.path === page.path ? overThumb.cls : ""}
+                  onSelect={onSelect}
+                  shouldIgnoreClick={shouldIgnoreClick}
+                  onOpen={onOpen}
+                  onRemove={onRemove}
+                  onRename={onRename}
+                />
+              );
+            })}
+          </div>
+        </SortableContext>
       )}
     </section>
+  );
+}
+
+/** 列表底部的「新建一话」投放区：拖拽时显示，拖入空白区域或悬停未分组片刻后高亮。 */
+function NewChapterZone({ name, armed }: { name: string; armed: boolean }) {
+  const t = useT();
+  const { setNodeRef, isOver } = useDroppable({ id: NEW_CHAPTER_DROP_ID });
+  const hot = isOver || armed;
+  return (
+    <div
+      ref={setNodeRef}
+      className={`cv-new-chapter${hot ? " armed" : ""}${isOver ? " over" : ""}`}
+    >
+      <span className="cv-new-icon" aria-hidden="true">
+        <PlusIcon size={16} />
+      </span>
+      <div className="cv-new-text">
+        <span className="cv-new-title">
+          {hot ? t("松开新建「{{name}}」", { name }) : t("拖到此处新建一话")}
+        </span>
+        <span className="cv-new-hint">
+          {t("也可在「未分组」上悬停片刻触发新建")}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -471,7 +732,7 @@ function DragPreview({ state }: { state: DragState }) {
           <span>{t("页")}</span>
         </div>
         <span className="cg-drag-overlay-name">
-          {t("松开移入目标话或未分组")}
+          {t("松开移入目标话、调整顺序或新建一话")}
         </span>
       </div>
     );
@@ -479,7 +740,7 @@ function DragPreview({ state }: { state: DragState }) {
   return <SingleDragPreview page={state.page} label={state.label} />;
 }
 
-/** 分话视图：按话分组展示页面，支持勾选建话、拖拽调整归属与导出。 */
+/** 分话视图：按话分组展示页面，支持查看大图、删除/重命名、勾选建话、拖拽排序与新建话、导出。 */
 export default function ChapterView({
   task,
   busy,
@@ -487,6 +748,14 @@ export default function ChapterView({
   selectedPaths,
   onSelectionChange,
   onMovePages,
+  onReorderPages,
+  onRemovePage,
+  onRenamePage,
+  onCropPage,
+  onCreateChapterFromDrag,
+  pendingRenameId,
+  onPendingRenameConsumed,
+  viewerScope,
   onRenameChapter,
   onRemoveChapter,
   onExportChapter,
@@ -505,8 +774,26 @@ export default function ChapterView({
     () => new Map(pages.map((p) => [p.path, p])),
     [pages],
   );
+  const pagePathSet = useMemo(() => new Set(pages.map((p) => p.path)), [pages]);
   const unassigned = useMemo(() => unassignedPages(pages, chapters), [pages, chapters]);
   const assignedCount = pages.length - unassigned.length;
+
+  const ownerByPath = useMemo(() => {
+    const owners = new Map<string, string>();
+    for (const chapter of chapters) {
+      for (const path of chapter.paths) owners.set(path, chapter.id);
+    }
+    return owners;
+  }, [chapters]);
+  const ownerNameByPath = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const chapter of chapters) {
+      for (const path of chapter.paths) names.set(path, chapter.name);
+    }
+    return names;
+  }, [chapters]);
+
+  const nextChapterName = useMemo(() => defaultChapterName(chapters), [chapters]);
 
   // 分话视图当前显示顺序：各话内按整本页序，最后是未分组；用于 Shift 连选与整组拖拽
   const displayOrder = useMemo(() => {
@@ -521,14 +808,6 @@ export default function ChapterView({
     () => new Map(displayOrder.map((p, i) => [p, i])),
     [displayOrder],
   );
-
-  const ownerByPath = useMemo(() => {
-    const owners = new Map<string, string>();
-    for (const chapter of chapters) {
-      for (const path of chapter.paths) owners.set(path, chapter.id);
-    }
-    return owners;
-  }, [chapters]);
 
   // Shift 连选锚点（按分话视图显示顺序）
   const anchorRef = useRef<number | null>(null);
@@ -560,16 +839,108 @@ export default function ChapterView({
     [selectMode, displayIndex, selectedPaths, displayOrder, onSelectionChange],
   );
 
+  // 按路径解析到整本页序的下标后复用 App 的删除/重命名逻辑（支持撤销、话归属同步）
+  const handleRemovePath = useCallback(
+    (path: string) => {
+      const idx = indexMap.get(path);
+      if (idx !== undefined) onRemovePage(idx);
+    },
+    [indexMap, onRemovePage],
+  );
+  const handleRenamePath = useCallback(
+    (path: string, newStem: string) => {
+      const idx = indexMap.get(path);
+      if (idx !== undefined) onRenamePage(idx, newStem);
+    },
+    [indexMap, onRenamePage],
+  );
+
+  // 查看大图状态：记录来源组（chapter id / null = 未分组）与当前页路径
+  const [preview, setPreview] = useState<{ groupId: string | null; path: string } | null>(
+    null,
+  );
+  const openViewer = useCallback((groupId: string | null, path: string) => {
+    setPreview({ groupId, path });
+  }, []);
+  useEffect(() => {
+    setPreview((prev) => {
+      if (!prev) return prev;
+      return pagePathSet.has(prev.path) ? prev : null;
+    });
+  }, [pagePathSet]);
+  useEffect(() => {
+    setPreview(null);
+  }, [task.id]);
+
+  const viewerPages = useMemo(() => {
+    if (!preview) return null;
+    if (viewerScope === "book") return pages;
+    if (preview.groupId !== null) {
+      const chapter = chapters.find((c) => c.id === preview.groupId);
+      return chapter ? pagesOfChapter(pages, chapter) : null;
+    }
+    return unassigned;
+  }, [preview, viewerScope, pages, chapters, unassigned]);
+  const viewerIndex = useMemo(() => {
+    if (!preview || !viewerPages) return -1;
+    return viewerPages.findIndex((p) => p.path === preview.path);
+  }, [preview, viewerPages]);
+  const viewerPage =
+    preview && viewerPages && viewerIndex >= 0 ? viewerPages[viewerIndex] : null;
+
+  const handleViewerIndexChange = (nextIndex: number) => {
+    const target = viewerPages?.[nextIndex];
+    if (!target) return;
+    setPreview({ groupId: ownerByPath.get(target.path) ?? null, path: target.path });
+  };
+
+  /** 查看器内删除当前页：先算出下一张再删除，视图停在原位（原下一张），删完关闭。 */
+  const handleViewerRemove = (idx: number) => {
+    if (!preview || !viewerPages) return;
+    const removed = viewerPages[idx];
+    if (!removed) return;
+    const globalIdx = indexMap.get(removed.path);
+    if (globalIdx === undefined) return;
+    const remaining = viewerPages.length - 1;
+    if (remaining <= 0) {
+      setPreview(null);
+      onRemovePage(globalIdx);
+      return;
+    }
+    const nextPage =
+      idx < viewerPages.length - 1 ? viewerPages[idx + 1] : viewerPages[idx - 1];
+    setPreview({ groupId: preview.groupId, path: nextPage.path });
+    onRemovePage(globalIdx);
+  };
+
+  const handleViewerCrop = (
+    localIndex: number,
+    crop: CropRect | null,
+    scope: CropScope,
+  ) => {
+    const target = viewerPages?.[localIndex];
+    if (!target) return;
+    const globalIdx = indexMap.get(target.path);
+    if (globalIdx === undefined) return;
+    onCropPage(globalIdx, crop, scope);
+  };
+
   // 拖拽状态
   const [dragState, setDragState] = useState<DragState | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  const [dropSide, setDropSide] = useState<DropSide>("before");
+  const dropSideRef = useRef<DropSide>("before");
+  const [dwellArmed, setDwellArmed] = useState(false);
   const lastDragEndRef = useRef(0);
 
   useEffect(() => {
     dragStateRef.current = null;
     setDragState(null);
     setOverId(null);
+    setDwellArmed(false);
+    dropSideRef.current = "before";
+    setDropSide("before");
   }, [task.id, selectMode]);
 
   const shouldIgnoreClick = useCallback(
@@ -579,6 +950,24 @@ export default function ChapterView({
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+  );
+
+  // 指针命中优先级：页面 > 新建一话投放区 > 话分组/未分组
+  const collisionDetection = useCallback<CollisionDetection>(
+    (args) => {
+      const hits = pointerWithin(args);
+      if (hits.length === 0) return [];
+      const pageHit = hits.find((h) => pagePathSet.has(String(h.id)));
+      if (pageHit) return [pageHit];
+      const newHit = hits.find((h) => h.id === NEW_CHAPTER_DROP_ID);
+      if (newHit) return [newHit];
+      const groupHit = hits.find(
+        (h) =>
+          h.id === UNASSIGNED_DROP_ID || String(h.id).startsWith(CHAPTER_DROP_PREFIX),
+      );
+      return groupHit ? [groupHit] : hits;
+    },
+    [pagePathSet],
   );
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -599,11 +988,39 @@ export default function ChapterView({
     dragStateRef.current = state;
     setDragState(state);
     setOverId(null);
+    setDwellArmed(false);
+    dropSideRef.current = "before";
+    setDropSide("before");
   };
 
   const handleDragOver = (event: DragOverEvent) => {
-    setOverId(event.over ? String(event.over.id) : null);
+    const id = event.over ? String(event.over.id) : null;
+    setOverId(id);
+    if (id && pagePathSet.has(id)) {
+      const rect = event.over?.rect;
+      const activator = event.activatorEvent as { clientX?: number } | null;
+      const px =
+        typeof activator?.clientX === "number"
+          ? activator.clientX + event.delta.x
+          : null;
+      let side: DropSide = "before";
+      if (px !== null && rect) {
+        side = px >= rect.left + rect.width / 2 ? "after" : "before";
+      }
+      dropSideRef.current = side;
+      setDropSide(side);
+    }
   };
+
+  // 在「未分组」上悬停超过阈值后触发新建话（离开或拖拽结束即复位）
+  useEffect(() => {
+    if (!dragState || overId !== UNASSIGNED_DROP_ID) {
+      setDwellArmed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDwellArmed(true), NEW_CHAPTER_DWELL_MS);
+    return () => window.clearTimeout(timer);
+  }, [dragState, overId]);
 
   const finishDrag = () => {
     lastDragEndRef.current = performance.now();
@@ -611,6 +1028,7 @@ export default function ChapterView({
     dragStateRef.current = null;
     setDragState(null);
     setOverId(null);
+    setDwellArmed(false);
     return state;
   };
 
@@ -619,8 +1037,54 @@ export default function ChapterView({
     if (!state) return;
     // 整组拖拽结束后清空勾选，仍停留在分话视图
     if (state.fromSelection) onSelectionChange(new Set());
-    const target = event.over?.data.current?.target as ChapterMoveTarget | undefined;
-    if (target) onMovePages(state.paths, target);
+    const overKey = event.over ? String(event.over.id) : null;
+    if (!overKey) return;
+
+    // 拖到新建话投放区（或已在未分组悬停触发）→ 用默认话名创建新话并自动进入改名
+    if (
+      overKey === NEW_CHAPTER_DROP_ID ||
+      (overKey === UNASSIGNED_DROP_ID && dwellArmed)
+    ) {
+      onCreateChapterFromDrag(nextChapterName, state.paths);
+      return;
+    }
+
+    if (overKey === UNASSIGNED_DROP_ID) {
+      onMovePages(state.paths, { type: "unassigned" });
+      return;
+    }
+
+    if (overKey.startsWith(CHAPTER_DROP_PREFIX)) {
+      const id = overKey.slice(CHAPTER_DROP_PREFIX.length);
+      onMovePages(state.paths, { type: "chapter", id });
+      return;
+    }
+
+    // 落在页缩略图上：同组为组内排序，跨组为移入目标组并按落点插入
+    if (!pagePathSet.has(overKey) || state.paths.includes(overKey)) return;
+    const overOwner = ownerByPath.get(overKey) ?? null;
+    const sameGroup = state.paths.every(
+      (p) => (ownerByPath.get(p) ?? null) === overOwner,
+    );
+    if (sameGroup) {
+      if (selectMode) return;
+      const memberPaths = overOwner
+        ? chapters.find((c) => c.id === overOwner)?.paths ?? []
+        : unassigned.map((p) => p.path);
+      const nextPages = reorderGroupPages(
+        pages,
+        memberPaths,
+        state.paths,
+        overKey,
+      );
+      if (nextPages) onReorderPages(nextPages);
+      return;
+    }
+    const target: ChapterMoveTarget = overOwner
+      ? { type: "chapter", id: overOwner }
+      : { type: "unassigned" };
+    const nextPages = movePagesNearTarget(pages, state.paths, overKey, dropSideRef.current);
+    onMovePages(state.paths, target, nextPages ?? undefined);
   };
 
   const handleDragCancel = () => {
@@ -631,6 +1095,12 @@ export default function ChapterView({
   const dropInfo = useMemo<DropInfo | null>(() => {
     if (!dragState || !overId) return null;
     if (overId === UNASSIGNED_DROP_ID) {
+      if (dwellArmed) {
+        return {
+          noop: false,
+          text: t("松开新建「{{name}}」", { name: nextChapterName }),
+        };
+      }
       const noop = dragState.paths.every((p) => !ownerByPath.has(p));
       return {
         noop,
@@ -650,12 +1120,36 @@ export default function ChapterView({
       };
     }
     return null;
-  }, [dragState, overId, ownerByPath, chapters, t]);
+  }, [dragState, overId, dwellArmed, nextChapterName, ownerByPath, chapters, t]);
 
   const dragPaths = useMemo(
     () => new Set(dragState?.paths ?? []),
     [dragState],
   );
+
+  // 悬停在某个页缩略图上时的插入位置提示（同组排序 / 跨组前后）
+  const overThumb = useMemo(() => {
+    if (
+      !dragState ||
+      !overId ||
+      !pagePathSet.has(overId) ||
+      dragState.paths.includes(overId)
+    ) {
+      return null;
+    }
+    const overOwner = ownerByPath.get(overId) ?? null;
+    const sameGroup = dragState.paths.every(
+      (p) => (ownerByPath.get(p) ?? null) === overOwner,
+    );
+    const cls = sameGroup
+      ? selectMode
+        ? ""
+        : "sort-over"
+      : dropSide === "before"
+        ? "drop-before"
+        : "drop-after";
+    return cls ? { path: overId, cls } : null;
+  }, [dragState, overId, pagePathSet, ownerByPath, selectMode, dropSide]);
 
   return (
     <div className="chapter-view">
@@ -700,7 +1194,7 @@ export default function ChapterView({
 
       <DndContext
         sensors={sensors}
-        collisionDetection={pointerWithin}
+        collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
         onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
@@ -740,11 +1234,17 @@ export default function ChapterView({
               selectedPaths={selectedPaths}
               dragPaths={dragPaths}
               dropInfo={dropInfo}
+              overThumb={overThumb}
               onSelect={handleThumbSelect}
               shouldIgnoreClick={shouldIgnoreClick}
+              onOpen={(path) => openViewer(chapter.id, path)}
+              onRemove={handleRemovePath}
+              onRename={handleRenamePath}
               onRenameChapter={onRenameChapter}
               onRemoveChapter={onRemoveChapter}
               onExportChapter={onExportChapter}
+              autoRename={pendingRenameId === chapter.id}
+              onAutoRenameConsumed={onPendingRenameConsumed}
             />
           ))}
 
@@ -756,15 +1256,38 @@ export default function ChapterView({
             selectedPaths={selectedPaths}
             dragPaths={dragPaths}
             dropInfo={dropInfo}
+            overThumb={overThumb}
+            newChapterArmed={dwellArmed}
             onSelect={handleThumbSelect}
             shouldIgnoreClick={shouldIgnoreClick}
+            onOpen={(path) => openViewer(null, path)}
+            onRemove={handleRemovePath}
+            onRename={handleRenamePath}
           />
+
+          {dragState && (
+            <NewChapterZone name={nextChapterName} armed={dwellArmed} />
+          )}
         </div>
 
         <DragOverlay dropAnimation={null}>
           {dragState ? <DragPreview state={dragState} /> : null}
         </DragOverlay>
       </DndContext>
+
+      {preview && viewerPages && viewerPage && viewerIndex >= 0 && (
+        <ImageViewer
+          pages={viewerPages}
+          index={viewerIndex}
+          onIndexChange={handleViewerIndexChange}
+          onClose={() => setPreview(null)}
+          onRemove={handleViewerRemove}
+          onCrop={handleViewerCrop}
+          chapterName={ownerNameByPath.get(viewerPage.path)}
+          selectedCount={selectedPaths.size}
+          totalCount={pages.length}
+        />
+      )}
     </div>
   );
 }

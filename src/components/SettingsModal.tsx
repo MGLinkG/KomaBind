@@ -29,11 +29,22 @@ import {
   LayersIcon,
   PaletteIcon,
   RefreshIcon,
+  SlidersIcon,
+  WindowIcon,
 } from "./Icons";
 import Switch from "./Switch";
 import appLogo from "@/assets/KomaBind-icon.png";
+import type { CloseAction } from "@/lib/closeBehavior";
+import type { ChapterViewerScope } from "@/lib/chapterViewerScope";
 
-export type SettingsPage = "appearance" | "performance" | "cache" | "about" | "update";
+export type SettingsPage =
+  | "general"
+  | "appearance"
+  | "performance"
+  | "cache"
+  | "more"
+  | "about"
+  | "update";
 
 interface SettingsModalProps {
   open: boolean;
@@ -44,6 +55,9 @@ interface SettingsModalProps {
   /** 全量渲染上限（页，0 = 不限） */
   renderLimit: number;
   onRenderLimitChange: (limit: number) => void;
+  /** 关闭主窗口时的默认行为（每次询问 / 最小化到托盘 / 直接退出）。 */
+  closeAction: CloseAction;
+  onCloseActionChange: (action: CloseAction) => void;
   /** 应用内更新状态与操作（由 App 层的 useAppUpdater 提供）。 */
   updateState: UpdateState;
   onCheckUpdate: () => void;
@@ -54,23 +68,39 @@ interface SettingsModalProps {
   /** 打开 GitHub Releases 网页（手动下载备用入口）。 */
   onOpenReleases: () => void;
   onOpenRepo: () => void;
+  /** 打开完整免责声明文档。 */
+  onOpenDisclaimer: () => void;
+  /** 分话视图双击打开大图后的翻页范围（更多选项页）。 */
+  chapterViewerScope: ChapterViewerScope;
+  onChapterViewerScopeChange: (scope: ChapterViewerScope) => void;
 }
 
 const NAV_ITEMS: { id: SettingsPage; label: TKey; Icon: typeof PaletteIcon }[] = [
+  { id: "general", label: "常规", Icon: WindowIcon },
   { id: "appearance", label: "外观", Icon: PaletteIcon },
   { id: "performance", label: "性能", Icon: LayersIcon },
   { id: "cache", label: "缓存", Icon: CacheIcon },
+  { id: "more", label: "更多选项", Icon: SlidersIcon },
   { id: "about", label: "关于", Icon: InfoIcon },
   { id: "update", label: "更新", Icon: RefreshIcon },
 ];
 
 const PAGE_TITLE: Record<SettingsPage, TKey> = {
+  general: "常规",
   appearance: "外观",
   performance: "性能",
   cache: "缓存",
+  more: "更多选项",
   about: "关于 KomaBind",
   update: "更新",
 };
+
+/** 关闭主窗口时的行为选项（与退出确认弹窗的「记住我的选择」共用同一偏好）。 */
+const CLOSE_ACTION_OPTIONS: { value: CloseAction; label: TKey }[] = [
+  { value: "ask", label: "每次询问" },
+  { value: "tray", label: "最小化到托盘" },
+  { value: "quit", label: "直接退出" },
+];
 
 const LANGUAGE_OPTIONS: { value: LanguagePref; label: TKey }[] = [
   { value: "system", label: "跟随系统" },
@@ -100,6 +130,23 @@ const THEME_OPTIONS: { value: ThemeMode; label: TKey }[] = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
   { value: "system", label: "跟随系统" },
+];
+
+/** 关于页第三方软件声明的可展开分类（组件名与许可证不随界面语言变化）。 */
+const THIRD_PARTY_GROUPS: { label: TKey; detail: string }[] = [
+  {
+    label: "界面与交互",
+    detail:
+      "React · react-dom · i18next · react-i18next · @dnd-kit · @tanstack/react-virtual (MIT)",
+  },
+  {
+    label: "图片解码与 CBZ 打包",
+    detail: "image · zip · natord · walkdir (MIT / Apache-2.0)",
+  },
+  {
+    label: "桌面框架与插件",
+    detail: "Tauri 2 · tauri-plugin-* · serde (Apache-2.0 OR MIT)",
+  },
 ];
 
 /** 主题预览卡片里的迷你界面示意图（用固定颜色绘制，反映所选主题）。 */
@@ -139,6 +186,8 @@ export default function SettingsModal({
   appearance,
   renderLimit,
   onRenderLimitChange,
+  closeAction,
+  onCloseActionChange,
   updateState,
   onCheckUpdate,
   onInstallUpdate,
@@ -146,6 +195,9 @@ export default function SettingsModal({
   taskCount,
   onOpenReleases,
   onOpenRepo,
+  onOpenDisclaimer,
+  chapterViewerScope,
+  onChapterViewerScopeChange,
 }: SettingsModalProps) {
   const t = useT();
   const {
@@ -178,6 +230,7 @@ export default function SettingsModal({
     setLangOpen(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault();
       if (langOpenRef.current) {
         setLangOpen(false);
         return;
@@ -315,6 +368,54 @@ export default function SettingsModal({
           </header>
 
           <div className="settings-pane-body">
+            {page === "general" && (
+              <>
+                <section className="pref-section">
+                  <div className="pref-section-title">{t("关闭主窗口时")}</div>
+                  <div className="pref-section-desc">
+                    {t(
+                      "选择点击关闭、按 Esc 或退出应用时的默认行为；在退出确认弹窗中勾选「记住我的选择」也会同步更新此项。",
+                    )}
+                  </div>
+                  <div className="pref-card">
+                    <div className="pref-row">
+                      <div className="pref-text">
+                        <div className="pref-title">{t("默认关闭行为")}</div>
+                        <div className="pref-desc">
+                          {t("有未打包任务时按此设置执行；「每次询问」会在退出前弹出确认。")}
+                        </div>
+                      </div>
+                      <div
+                        className="seg pref-seg"
+                        role="group"
+                        aria-label={t("关闭主窗口时")}
+                      >
+                        {CLOSE_ACTION_OPTIONS.map((o) => (
+                          <button
+                            key={o.value}
+                            className={closeAction === o.value ? "active" : ""}
+                            aria-pressed={closeAction === o.value}
+                            onClick={() => onCloseActionChange(o.value)}
+                          >
+                            {t(o.label)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="pref-section">
+                  <div className="pref-section-title">{t("系统托盘")}</div>
+                  <div className="pref-section-desc">
+                    {t(
+                      "选择「最小化到托盘」后，应用会隐藏到系统托盘（Windows 通知区域 / macOS 菜单栏）并保留当前任务；点击托盘图标恢复窗口，右键菜单可退出。",
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
+
             {page === "appearance" && (
               <>
                 {/* 语言 */}
@@ -666,6 +767,53 @@ export default function SettingsModal({
               </div>
             )}
 
+            {page === "more" && (
+              <div className="perf-pane">
+                <section className="pref-section">
+                  <div className="pref-section-title">{t("分话视图")}</div>
+                  <div className="pref-section-desc">
+                    {t(
+                      "双击分话视图中的缩略图打开大图后，←/→ 翻页的范围。「整本页序」与网格/列表一致；「仅当前组内」只在本话或未分组内翻页。",
+                    )}
+                  </div>
+                  <div className="pref-card">
+                    <div className="pref-row">
+                      <div className="pref-text">
+                        <div className="pref-title">{t("分话视图大图翻页范围")}</div>
+                        <div className="pref-desc">
+                          {t(
+                            "整本页序：按整本书从第一页翻到最后一页；仅当前组内：翻到本话或未分组边界即停止。",
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        className="seg pref-seg"
+                        role="group"
+                        aria-label={t("分话视图大图翻页范围")}
+                      >
+                        <button
+                          type="button"
+                          className={chapterViewerScope === "book" ? "active" : ""}
+                          onClick={() => onChapterViewerScopeChange("book")}
+                          aria-pressed={chapterViewerScope === "book"}
+                        >
+                          {t("整本页序")}
+                        </button>
+                        <button
+                          type="button"
+                          className={chapterViewerScope === "group" ? "active" : ""}
+                          onClick={() => onChapterViewerScopeChange("group")}
+                          aria-pressed={chapterViewerScope === "group"}
+                        >
+                          {t("仅当前组内")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
             {page === "about" && (
               <div className="about-pane">
                 <div className="about-hero">
@@ -723,6 +871,58 @@ export default function SettingsModal({
                       {t("检查是否有新版本 ↗")}
                     </button>
                   </div>
+                </div>
+
+                <div className="about-statements">
+                  <section className="about-statement-col">
+                    <h3 className="about-statement-title">
+                      {t("本地处理，尊重版权")}
+                    </h3>
+                    <p className="about-statement-body">
+                      {t(
+                        "用户需确保输入素材拥有合法处理、修改、导出和发布权限。KomaBind 只在本机整理并打包已有图片，不提供素材、下载源或破解功能，也不会改变原素材版权归属；不得用于规避版权保护、传播违法内容或侵犯他人权益。",
+                      )}
+                    </p>
+                    <p className="about-statement-body">
+                      {t(
+                        "打包、裁剪、重命名与覆盖导出可能改动或替换文件，请自行备份原图。本软件按 MIT 许可「按现状」提供，不附带任何担保；本页面不构成法律意见。",
+                      )}
+                    </p>
+                    <button
+                      className="link-btn about-statement-link"
+                      onClick={onOpenDisclaimer}
+                      title={t("在浏览器打开完整免责声明")}
+                    >
+                      {t("查看完整免责声明 ↗")}
+                    </button>
+                  </section>
+
+                  <section className="about-statement-col">
+                    <h3 className="about-statement-title">
+                      {t("第三方软件声明")}
+                    </h3>
+                    <p className="about-statement-body">
+                      {t("感谢支持 KomaBind 的开源项目及其贡献者。")}
+                    </p>
+                    <div className="about-license-groups">
+                      {THIRD_PARTY_GROUPS.map((g) => (
+                        <details key={g.label} className="about-license-group">
+                          <summary>
+                            <span className="about-group-arrow">
+                              <ChevronDownIcon size={12} />
+                            </span>
+                            <span>{t(g.label)}</span>
+                          </summary>
+                          <div className="about-license-detail">{g.detail}</div>
+                        </details>
+                      ))}
+                    </div>
+                    <p className="about-statement-body about-statement-foot">
+                      {t(
+                        "各项版权归其作者所有。完整声明及附加许可见随包 THIRD-PARTY-LICENSES.md 和各组件的许可证文件。",
+                      )}
+                    </p>
+                  </section>
                 </div>
 
                 <div className="about-copy">

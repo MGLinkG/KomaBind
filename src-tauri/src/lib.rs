@@ -9,7 +9,9 @@ mod thumbnails;
 use models::{ComicTask, CropRect, PackOptions, PackResult, PageImage};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, DragDropEvent, Manager, WindowEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 // 命令返回给前端的原生文件对话框结果。
@@ -302,6 +304,70 @@ fn focus_main_window(app: &AppHandle) {
     }
 }
 
+/// 隐藏主窗口到系统托盘（保留内存中的任务）；单击托盘图标或菜单「显示主窗口」可恢复。
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "主窗口不存在".to_string())?;
+    window.hide().map_err(|e| format!("隐藏主窗口失败：{e}"))
+}
+
+/// 真正退出应用（跳过关闭询问；由前端在用户确认「退出应用」或托盘菜单退出时调用）。
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+/// 更新托盘右键菜单文案：前端切换界面语言时调用，让托盘菜单与界面语言保持一致。
+#[tauri::command]
+fn set_tray_menu(app: AppHandle, show_label: String, quit_label: String) -> Result<(), String> {
+    let show = MenuItem::with_id(&app, "tray-show", &show_label, true, None::<&str>)
+        .map_err(|e| format!("创建托盘菜单项失败：{e}"))?;
+    let quit = MenuItem::with_id(&app, "tray-quit", &quit_label, true, None::<&str>)
+        .map_err(|e| format!("创建托盘菜单项失败：{e}"))?;
+    let menu = Menu::with_items(&app, &[&show, &quit])
+        .map_err(|e| format!("创建托盘菜单失败：{e}"))?;
+    let tray = app
+        .tray_by_id("main-tray")
+        .ok_or_else(|| "托盘图标不存在".to_string())?;
+    tray.set_menu(Some(menu))
+        .map_err(|e| format!("更新托盘菜单失败：{e}"))
+}
+
+/// 创建系统托盘图标：左键单击恢复主窗口，右键菜单提供「显示主窗口 / 退出 KomaBind」。
+/// Windows 位于通知区域，macOS 位于菜单栏；主窗口隐藏到托盘后任务仍保留在内存中。
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray-quit", "退出 KomaBind", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .tooltip("KomaBind")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-show" => focus_main_window(app),
+            "tray-quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                focus_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -343,6 +409,11 @@ pub fn run() {
                 });
             }
 
+            // 系统托盘：常驻通知区域 / 菜单栏，主窗口隐藏到托盘后可单击恢复、右键退出。
+            if let Err(e) = setup_tray(app.handle()) {
+                eprintln!("创建系统托盘失败：{e}");
+            }
+
             // 启动时准备缩略图缓存目录并放行 asset 读取（仅应用自己的缓存目录），
             // 同时后台跑一次容量淘汰，防止历史缓存超过上限。
             let handle = app.handle().clone();
@@ -371,17 +442,31 @@ pub fn run() {
             pack_batch,
             get_thumbnail,
             thumb_cache_stats,
-            clear_thumb_cache
+            clear_thumb_cache,
+            hide_to_tray,
+            quit_app,
+            set_tray_menu
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|_app_handle, _event| {
+    app.run(|_app_handle, _event| match _event {
         // macOS：点击 Dock 图标（窗口被最小化或隐藏）时恢复并聚焦主窗口。
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen { .. } = _event {
-            focus_main_window(_app_handle);
+        tauri::RunEvent::Reopen { .. } => focus_main_window(_app_handle),
+        // macOS：用户经系统菜单 / Dock 退出时，同样交给前端弹确认（app.exit 的 code 为 Some，不拦截）。
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::ExitRequested {
+            code: None,
+            ref api,
+            ..
+        } => {
+            if _app_handle.get_webview_window("main").is_some() {
+                api.prevent_exit();
+                let _ = _app_handle.emit("request-close", ());
+            }
         }
+        _ => {}
     });
 }
 

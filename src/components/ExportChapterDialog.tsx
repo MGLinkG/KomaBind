@@ -38,7 +38,10 @@ export default function ExportChapterDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busyRef.current) cancelRef.current();
+      if (e.key === "Escape" && !busyRef.current) {
+        e.preventDefault();
+        cancelRef.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

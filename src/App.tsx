@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useT, type TKey } from "@/i18n";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
+import { useLanguage, useT, type TKey } from "@/i18n";
 import Sidebar from "@/components/Sidebar";
 import TaskEditor, { type EditorView } from "@/components/TaskEditor";
 import TitleBar from "@/components/TitleBar";
 import EmptyState from "@/components/EmptyState";
 import SettingsModal, { type SettingsPage } from "@/components/SettingsModal";
+import WelcomeDialog from "@/components/WelcomeDialog";
+import ExitConfirmDialog from "@/components/ExitConfirmDialog";
 import ExportChapterDialog from "@/components/ExportChapterDialog";
 import {
   CreateSourceDialog,
@@ -26,13 +30,16 @@ import {
   classifyDropPaths,
   collectPages,
   createTask,
+  hideToTray,
   packBatch,
   packCbz,
   pickDirectory,
   pickImportPaths,
   pickSavePath,
+  quitApp,
   renamePage,
   scanDirectory,
+  setTrayMenu,
   sortPages,
 } from "@/lib/api";
 import {
@@ -58,6 +65,22 @@ import {
   sanitizeFilename,
 } from "@/lib/filename";
 import { usePersistentState } from "@/lib/storage";
+import { dismissToast, enqueueToast } from "@/lib/toastQueue";
+import {
+  CHAPTER_VIEWER_SCOPE_KEY,
+  CHAPTER_VIEWER_SCOPE_NOTICE_KEY,
+  DEFAULT_CHAPTER_VIEWER_SCOPE,
+  sanitizeChapterViewerScope,
+  type ChapterViewerScope,
+} from "@/lib/chapterViewerScope";
+import {
+  CLOSE_ACTION_KEY,
+  DEFAULT_CLOSE_ACTION,
+  decideCloseAction,
+  nextCloseAction,
+  parseCloseAction,
+  type CloseAction,
+} from "@/lib/closeBehavior";
 import { cancelPrewarm, prewarmThumbnails } from "@/lib/thumbnails";
 import { applyCropToPages } from "@/lib/crop";
 import {
@@ -65,7 +88,12 @@ import {
   RENDER_LIMIT_KEY,
   sanitizeRenderLimit,
 } from "@/lib/renderLimit";
-import { GITHUB_REPO, GITHUB_RELEASES } from "@/lib/updates";
+import {
+  GITHUB_DISCLAIMER,
+  GITHUB_ISSUES,
+  GITHUB_REPO,
+  GITHUB_RELEASES,
+} from "@/lib/updates";
 import { useAppUpdater } from "@/lib/updater";
 import type { Chapter, ComicTask, PackOptions, PageImage, CropRect } from "@/types";
 
@@ -122,6 +150,7 @@ function withOriginalOrder(pages: PageImage[]): PageImage[] {
 export default function App() {
   const appearance = useAppearance();
   const t = useT();
+  const { language } = useLanguage();
   const [tasks, setTasks] = useState<ComicTask[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [options, setOptions] = useState<PackOptions>({
@@ -132,6 +161,17 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("appearance");
+  // 关闭主窗口时的偏好（每次询问 / 最小化到托盘 / 直接退出）与退出确认弹窗
+  const [rawCloseAction, setRawCloseAction] = usePersistentState<CloseAction>(
+    CLOSE_ACTION_KEY,
+    DEFAULT_CLOSE_ACTION,
+  );
+  const closeAction = parseCloseAction(rawCloseAction);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  // 供只注册一次的窗口事件 / Esc 监听读取最新的关闭处理函数
+  const requestCloseRef = useRef<() => void>(() => {});
+  // 启动欢迎弹窗：仅内存状态，每次启动弹出一次；关闭后本次运行内不再出现。
+  const [welcomeOpen, setWelcomeOpen] = useState(true);
   const updater = useAppUpdater();
   // 按话导出前的未分组页确认弹窗（当前任务 / 批量打包）
   const [exportDialog, setExportDialog] = useState<
@@ -150,6 +190,23 @@ export default function App() {
   const [viewMode, setViewMode] = usePersistentState<EditorView>(
     "komabind.viewMode",
     "list",
+  );
+  // 分话视图大图翻页范围（设置 → 更多选项），默认整本页序；首次启动提醒只展示一次
+  const [rawChapterViewerScope, setRawChapterViewerScope] =
+    usePersistentState<ChapterViewerScope>(
+      CHAPTER_VIEWER_SCOPE_KEY,
+      DEFAULT_CHAPTER_VIEWER_SCOPE,
+    );
+  const chapterViewerScope = sanitizeChapterViewerScope(rawChapterViewerScope);
+  const setChapterViewerScope = useCallback(
+    (scope: ChapterViewerScope) => {
+      setRawChapterViewerScope(sanitizeChapterViewerScope(scope));
+    },
+    [setRawChapterViewerScope],
+  );
+  const [scopeNoticeShown, setScopeNoticeShown] = usePersistentState(
+    CHAPTER_VIEWER_SCOPE_NOTICE_KEY,
+    false,
   );
   // 列表/网格全量渲染上限（页）：≤ 上限时一次性渲染全部 DOM，超过回退虚拟滚动
   const [rawRenderLimit, setRawRenderLimit] = usePersistentState<number>(
@@ -190,13 +247,18 @@ export default function App() {
   const pushToast = useCallback(
     (kind: "ok" | "err", text: string, action?: ToastAction) => {
       const id = Math.random().toString(36).slice(2);
-      setToasts((t) => [
-        ...t,
-        { id, kind, text, actionLabel: action?.label, action: action?.onClick },
-      ]);
+      const entry: Toast = {
+        id,
+        kind,
+        text,
+        actionLabel: action?.label,
+        action: action?.onClick,
+      };
+      // 最多同时显示 3 条；相同文案合并为最新一条（保留最新操作回调）
+      setToasts((prev) => enqueueToast(prev, entry).list);
       // 带「撤销」等操作的提示多停留一会
       window.setTimeout(
-        () => setToasts((t) => t.filter((x) => x.id !== id)),
+        () => setToasts((prev) => dismissToast(prev, id)),
         action ? 6500 : 4000,
       );
     },
@@ -224,6 +286,142 @@ export default function App() {
     setSettingsOpen(false);
     clearTransient();
   }, [clearTransient]);
+
+  // 首次启动一次性提醒：关闭欢迎弹窗后提示「分话视图大图翻页范围」设置入口，
+  // 写入本地标记后不再出现（老用户更新后首次启动同样会看到一次）。
+  useEffect(() => {
+    if (welcomeOpen || scopeNoticeShown) return;
+    const timer = window.setTimeout(() => {
+      setScopeNoticeShown(true);
+      pushToast(
+        "ok",
+        t("分话视图查看大图的翻页范围可在「设置 → 更多选项」中调整"),
+        { label: t("前往设置"), onClick: () => openSettings("more") },
+      );
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [
+    welcomeOpen,
+    scopeNoticeShown,
+    setScopeNoticeShown,
+    pushToast,
+    openSettings,
+    t,
+  ]);
+
+  const setCloseAction = useCallback(
+    (action: CloseAction) => setRawCloseAction(parseCloseAction(action)),
+    [setRawCloseAction],
+  );
+
+  const quitNow = useCallback(() => {
+    quitApp().catch(() => {});
+  }, []);
+
+  const hideNow = useCallback(() => {
+    hideToTray()
+      .then(() => pushToast("ok", t("已最小化到托盘，点击托盘图标可恢复")))
+      .catch((e) => pushToast("err", String(e)));
+  }, [pushToast, t]);
+
+  /** 统一关闭入口：标题栏关闭、系统关闭、根级 Esc、macOS 系统退出都会走到这里。 */
+  const requestClose = useCallback(() => {
+    const decision = decideCloseAction({
+      taskCount: tasks.length,
+      busy,
+      action: closeAction,
+    });
+    if (decision.kind === "busy") {
+      pushToast("err", t("正在处理中，请等待完成后再退出"));
+      return;
+    }
+    if (decision.kind === "tray") {
+      hideNow();
+      return;
+    }
+    if (decision.kind === "quit") {
+      quitNow();
+      return;
+    }
+    setExitDialogOpen(true);
+  }, [tasks.length, busy, closeAction, hideNow, quitNow, pushToast, t]);
+  requestCloseRef.current = requestClose;
+
+  /** 退出确认弹窗：执行所选动作，并在勾选「记住我的选择」时写入偏好。 */
+  const handleExitChoose = useCallback(
+    (action: "tray" | "quit", remember: boolean) => {
+      setExitDialogOpen(false);
+      const next = nextCloseAction(closeAction, action, remember);
+      if (next !== closeAction) setCloseAction(next);
+      if (action === "tray") hideNow();
+      else quitNow();
+    },
+    [closeAction, setCloseAction, hideNow, quitNow],
+  );
+
+  // 托盘右键菜单文案跟随界面语言（Rust 启动时创建托盘，这里仅更新菜单文案）。
+  useEffect(() => {
+    void setTrayMenu(t("显示主窗口"), t("退出 KomaBind")).catch(() => {});
+  }, [language, t]);
+
+  // 拦截窗口关闭（标题栏 / 系统关闭 / Alt+F4 / Cmd+W）与 Rust 侧退出请求（macOS 系统退出），
+  // 全部交给 requestClose 决策：询问、最小化到托盘或真正退出。监听只绑定一次。
+  useEffect(() => {
+    let disposed = false;
+    let unlistenClose: (() => void) | undefined;
+    let unlistenExit: (() => void) | undefined;
+    try {
+      getCurrentWindow()
+        .onCloseRequested((event) => {
+          event.preventDefault();
+          requestCloseRef.current();
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenClose = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // 非 Tauri 环境（浏览器预览 / 测试）没有窗口事件，忽略
+    }
+    listen("request-close", () => requestCloseRef.current())
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenExit = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlistenClose?.();
+      unlistenExit?.();
+    };
+  }, []);
+
+  // 根级 Esc：各弹层 / 预览 / 菜单自行处理 Esc 并 preventDefault；
+  // 事件未被消费、没有模态弹窗且焦点不在输入框内时，等效于点击关闭按钮。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        el?.isContentEditable
+      ) {
+        return;
+      }
+      // 等本轮事件分发结束再判断：后挂载的弹窗监听也有机会先用 preventDefault 消费 Esc
+      queueMicrotask(() => {
+        if (e.defaultPrevented) return;
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        requestCloseRef.current();
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // macOS 更新安装完成后若设置窗口已关闭，用提示条提醒重启（带「查看更新」入口）。
   const updateStatus = updater.state.status;
@@ -400,8 +598,11 @@ export default function App() {
         pushToast("err", t("正在处理中，请稍候再拖入"));
         return;
       }
-      if (settingsOpen) {
-        pushToast("err", t("请先关闭设置窗口再拖入"));
+      if (settingsOpen || welcomeOpen) {
+        pushToast(
+          "err",
+          t(settingsOpen ? "请先关闭设置窗口再拖入" : "请先进入应用再拖入文件"),
+        );
         return;
       }
       dropBusyRef.current = true;
@@ -421,7 +622,7 @@ export default function App() {
         dropBusyRef.current = false;
       }
     },
-    [busy, pendingCreate, settingsOpen, scanDirs, prepareCreateFromImages, pushToast, t],
+    [busy, pendingCreate, settingsOpen, welcomeOpen, scanDirs, prepareCreateFromImages, pushToast, t],
   );
 
   // 事件监听只绑定一次，用 ref 持有最新的处理函数与拖拽状态
@@ -889,11 +1090,15 @@ export default function App() {
     [options, pushToast, t],
   );
 
-  /** 创建一话（由选中页组成）：从原话移出选中页、清理被移空的话，可选立即导出。 */
+  /**
+   * 创建一话（由选中页组成）：从原话移出选中页、清理被移空的话，可选立即导出。
+   * 返回新话 id（供分话视图拖拽新建后自动进入话名编辑）；提示条支持撤销恢复创建前的话列表。
+   */
   const handleCreateChapter = useCallback(
-    async (name: string, paths: string[], exportNow: boolean) => {
-      if (!activeTask) return;
+    (name: string, paths: string[], exportNow: boolean): string | null => {
+      if (!activeTask) return null;
       const task = activeTask;
+      const beforeChapters = task.chapters;
       const chapterName = name.trim() || defaultChapterName(task.chapters);
       const chapter: Chapter = { id: newChapterId(), name: chapterName, paths };
       const nextChapters = addChapter(task.chapters, chapter, task.pages);
@@ -913,27 +1118,42 @@ export default function App() {
           names: removedNames.join("」「"),
         });
       }
-      pushToast(
-        "ok",
-        msg,
-        viewMode === "chapters"
-          ? undefined
-          : { label: t("查看分话"), onClick: () => setViewMode("chapters") },
-      );
-      if (exportNow) await exportChapterTask(nextTask, saved);
+      pushToast("ok", msg, {
+        label: t("撤销"),
+        onClick: () => {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id && t.chapters === nextChapters
+                ? { ...t, chapters: beforeChapters }
+                : t,
+            ),
+          );
+        },
+      });
+      if (exportNow) void exportChapterTask(nextTask, saved);
+      return chapter.id;
     },
-    [activeTask, exportChapterTask, pushToast, viewMode, t],
+    [activeTask, exportChapterTask, pushToast, t],
   );
 
-  /** 分话视图拖拽调整归属：移动后提示条支持撤销，恢复操作前的话列表（含被移空自动移除的话）。 */
+  /**
+   * 分话视图拖拽调整归属：移动后提示条支持撤销，恢复操作前的话列表与整本页序
+   * （含被移空自动移除的话）。nextPages 用于跨话拖到页缩略图时同时调整页序。
+   */
   const handleMoveChapterPages = useCallback(
-    (paths: string[], target: ChapterMoveTarget) => {
+    (paths: string[], target: ChapterMoveTarget, nextPages?: PageImage[]) => {
       if (!activeTask) return;
       const task = activeTask;
       const before = task.chapters;
+      const beforePages = task.pages;
       const result = movePagesBetweenChapters(before, task.pages, paths, target);
       if (result.movedPaths.length === 0) return;
-      const nextTask: ComicTask = { ...task, chapters: result.chapters };
+      const appliedPages = nextPages ?? task.pages;
+      const nextTask: ComicTask = {
+        ...task,
+        chapters: result.chapters,
+        pages: appliedPages,
+      };
       setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
 
       const count = result.movedPaths.length;
@@ -958,7 +1178,7 @@ export default function App() {
           setTasks((prev) =>
             prev.map((t) => {
               if (t.id !== task.id || t.chapters !== nextTask.chapters) return t;
-              return { ...t, chapters: before };
+              return { ...t, chapters: before, pages: beforePages };
             }),
           );
         },
@@ -1133,7 +1353,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <TitleBar />
+      <TitleBar onCloseRequest={requestClose} />
       {updater.bannerVisible && updater.state.status === "available" && (
         <div className="update-banner" role="status">
           <span className="update-banner-dot" aria-hidden="true" />
@@ -1201,6 +1421,7 @@ export default function App() {
               onExportChapter={handleExportChapter}
               onExportAllChapters={handleRequestExportAllChapters}
               onToast={pushToast}
+              chapterViewerScope={chapterViewerScope}
             />
           ) : (
             <EmptyState onScan={handleScan} onCreateTask={openCreateTask} />
@@ -1270,6 +1491,20 @@ export default function App() {
         )}
       </footer>
 
+      <WelcomeDialog
+        open={welcomeOpen}
+        onClose={() => setWelcomeOpen(false)}
+        onOpenIssues={() => openExternal(GITHUB_ISSUES)}
+        onOpenDisclaimer={() => openExternal(GITHUB_DISCLAIMER)}
+      />
+
+      <ExitConfirmDialog
+        open={exitDialogOpen}
+        taskCount={tasks.length}
+        onCancel={() => setExitDialogOpen(false)}
+        onChoose={handleExitChoose}
+      />
+
       <SettingsModal
         open={settingsOpen}
         initialPage={settingsPage}
@@ -1277,6 +1512,8 @@ export default function App() {
         appearance={appearance}
         renderLimit={renderLimit}
         onRenderLimitChange={handleRenderLimitChange}
+        closeAction={closeAction}
+        onCloseActionChange={setCloseAction}
         updateState={updater.state}
         onCheckUpdate={() => void updater.checkNow()}
         onInstallUpdate={() => void updater.install()}
@@ -1284,6 +1521,9 @@ export default function App() {
         taskCount={tasks.length}
         onOpenReleases={() => openExternal(GITHUB_RELEASES)}
         onOpenRepo={() => openExternal(GITHUB_REPO)}
+        onOpenDisclaimer={() => openExternal(GITHUB_DISCLAIMER)}
+        chapterViewerScope={chapterViewerScope}
+        onChapterViewerScopeChange={setChapterViewerScope}
       />
 
       <CreateSourceDialog

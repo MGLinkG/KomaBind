@@ -13,7 +13,9 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         { "url": "https://github.com/MGLinkG/KomaBind" },
-        { "url": "https://github.com/MGLinkG/KomaBind/releases" }
+        { "url": "https://github.com/MGLinkG/KomaBind/releases" },
+        { "url": "https://github.com/MGLinkG/KomaBind/issues" },
+        { "url": "https://github.com/MGLinkG/KomaBind/blob/main/DISCLAIMER.md" }
       ]
     },
     "updater:default",

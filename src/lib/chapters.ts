@@ -412,3 +412,92 @@ export function selectionChapterImpact(
   }
   return impacts;
 }
+
+/**
+ * 组内拖拽排序：把若干页作为整体移到 targetPath 所在位置。
+ * - 仅允许组内页面参与；targetPath 不能在移动集合中；
+ * - 只重排该组在整本页序中占据的槽位，其他话/未分组页面的相对位置与下标保持不变；
+ * - 位置语义与 dnd-kit 的 arrayMove 一致：目标位置取 targetPath 在该组当前展示顺序中的下标；
+ * - 无变化返回 null，便于调用方跳过状态更新。
+ */
+export function reorderGroupPages(
+  pages: PageImage[],
+  memberPaths: Iterable<string>,
+  movingPaths: Iterable<string>,
+  targetPath: string,
+): PageImage[] | null {
+  const indexOf = new Map<string, number>();
+  pages.forEach((p, i) => indexOf.set(p.path, i));
+
+  const memberSet = new Set<string>();
+  for (const path of memberPaths) {
+    if (indexOf.has(path)) memberSet.add(path);
+  }
+  if (!memberSet.has(targetPath)) return null;
+
+  const movingSet = new Set<string>();
+  for (const path of movingPaths) {
+    if (!memberSet.has(path)) continue;
+    // 目标页不能同时是被拖动的页面
+    if (path === targetPath) return null;
+    movingSet.add(path);
+  }
+  if (movingSet.size === 0) return null;
+
+  const display = pages.filter((p) => memberSet.has(p.path)).map((p) => p.path);
+  const targetIndex = display.indexOf(targetPath);
+  const remaining = display.filter((p) => !movingSet.has(p));
+  const movingOrdered = display.filter((p) => movingSet.has(p));
+  const insertAt = Math.min(targetIndex, remaining.length);
+  const nextDisplay = [
+    ...remaining.slice(0, insertAt),
+    ...movingOrdered,
+    ...remaining.slice(insertAt),
+  ];
+  if (nextDisplay.every((p, i) => p === display[i])) return null;
+
+  const pageByPath = new Map(pages.map((p) => [p.path, p]));
+  const nextPages = pages.slice();
+  let cursor = 0;
+  for (let i = 0; i < nextPages.length; i++) {
+    if (!memberSet.has(nextPages[i].path)) continue;
+    const nextPath = nextDisplay[cursor++];
+    nextPages[i] = pageByPath.get(nextPath)!;
+  }
+  return nextPages;
+}
+
+/**
+ * 把若干页作为连续块从整本页序中取出，插到 targetPath 之前/之后。
+ * 其他页面相对顺序不变；targetPath 不能属于移动集合。无变化返回 null。
+ */
+export function movePagesNearTarget(
+  pages: PageImage[],
+  movingPaths: Iterable<string>,
+  targetPath: string,
+  side: "before" | "after",
+): PageImage[] | null {
+  const existing = new Set(pages.map((p) => p.path));
+  if (!existing.has(targetPath)) return null;
+  const movingSet = new Set<string>();
+  for (const path of movingPaths) {
+    if (!existing.has(path)) continue;
+    // 目标页不能同时是被拖动的页面
+    if (path === targetPath) return null;
+    movingSet.add(path);
+  }
+  if (movingSet.size === 0) return null;
+
+  const movingPages = pages.filter((p) => movingSet.has(p.path));
+  const remaining = pages.filter((p) => !movingSet.has(p.path));
+  const targetIndex = remaining.findIndex((p) => p.path === targetPath);
+  if (targetIndex < 0) return null;
+  const insertAt = side === "before" ? targetIndex : targetIndex + 1;
+  const next = [
+    ...remaining.slice(0, insertAt),
+    ...movingPages,
+    ...remaining.slice(insertAt),
+  ];
+  if (next.every((p, i) => p.path === pages[i].path)) return null;
+  return next;
+}

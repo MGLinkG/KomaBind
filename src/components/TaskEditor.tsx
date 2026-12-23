@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 import PageList, { type ChapterBadge, type PageViewMode } from "./PageList";
 import { useT } from "@/i18n";
@@ -24,6 +24,7 @@ import {
   zoomPercentLabel,
 } from "@/lib/zoom";
 import type { CropScope } from "@/lib/crop";
+import type { ChapterViewerScope } from "@/lib/chapterViewerScope";
 import type { ComicTask, CropRect, PackOptions, PageImage } from "@/types";
 
 /** 编辑区视图：列表 / 网格 / 分话（按话分组展示与导出）。 */
@@ -46,10 +47,16 @@ interface TaskEditorProps {
   onRemovePage: (index: number) => void;
   onRenamePage: (index: number, newStem: string) => void;
   onOptionsChange: (patch: Partial<PackOptions>) => void;
-  /** 创建一话：name 话名，paths 选中页路径（整本页序），exportNow 是否立即导出 CBZ */
-  onCreateChapter: (name: string, paths: string[], exportNow: boolean) => void;
-  /** 分话视图拖拽调整页归属：移入目标话或移出为未分组 */
-  onMoveChapterPages: (paths: string[], target: ChapterMoveTarget) => void;
+  /** 创建一话：name 话名，paths 选中页路径（整本页序），exportNow 是否立即导出 CBZ；返回新话 id */
+  onCreateChapter: (name: string, paths: string[], exportNow: boolean) => string | null;
+  /** 分话视图拖拽调整页归属：移入目标话、移出为未分组，可同时传入调整后的整本页序 */
+  onMoveChapterPages: (
+    paths: string[],
+    target: ChapterMoveTarget,
+    nextPages?: PageImage[],
+  ) => void;
+  /** 分话视图大图翻页范围（设置 → 更多选项） */
+  chapterViewerScope: ChapterViewerScope;
   /** 应用非破坏性裁剪到指定页面集合（crop 为 null 表示恢复原图） */
   onCropPages: (paths: string[], crop: CropRect | null) => void;
   onRenameChapter: (id: string, name: string) => void;
@@ -113,7 +120,10 @@ function ChapterNameDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busyRef.current) cancelRef.current();
+      if (e.key === "Escape" && !busyRef.current) {
+        e.preventDefault();
+        cancelRef.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     const el = inputRef.current;
@@ -263,6 +273,7 @@ export default function TaskEditor({
   onExportChapter,
   onExportAllChapters,
   onToast,
+  chapterViewerScope,
 }: TaskEditorProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -270,6 +281,9 @@ export default function TaskEditor({
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [chapterDialogOpen, setChapterDialogOpen] = useState(false);
+  // 拖拽新建话后需要自动进入话名编辑的话 id
+  const [pendingRenameId, setPendingRenameId] = useState<string | null>(null);
+  const clearPendingRename = useCallback(() => setPendingRenameId(null), []);
 
   // 缩放档位：列表与网格各自记忆，默认 100%
   const [rawGridZoom, setGridZoom] = usePersistentState<number>(
@@ -301,6 +315,7 @@ export default function TaskEditor({
     setSelectMode(false);
     setSelected(new Set());
     setChapterDialogOpen(false);
+    setPendingRenameId(null);
   }, [task.id, viewMode]);
 
   // 页序变化（删除/重命名等）后清理已不存在的选中路径
@@ -393,6 +408,7 @@ export default function TaskEditor({
     if (!selectMode || chapterDialogOpen || drawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         setSelectMode(false);
         setSelected(new Set());
       }
@@ -409,6 +425,16 @@ export default function TaskEditor({
     setSelectMode(false);
     setSelected(new Set());
   };
+
+  /** 分话视图拖拽新建：用默认话名立即创建，创建成功后自动进入新话的话名编辑。 */
+  const handleCreateChapterFromDrag = useCallback(
+    (name: string, paths: string[]) => {
+      if (paths.length === 0) return;
+      const id = onCreateChapter(name, paths, false);
+      if (id) setPendingRenameId(id);
+    },
+    [onCreateChapter],
+  );
 
   const hasPages = task.pages.length > 0;
   const selecting = selectMode && hasPages;
@@ -628,6 +654,14 @@ export default function TaskEditor({
           selectedPaths={selected}
           onSelectionChange={setSelected}
           onMovePages={onMoveChapterPages}
+          onReorderPages={onPagesChange}
+          onRemovePage={onRemovePage}
+          onRenamePage={onRenamePage}
+          onCropPage={handleCrop}
+          onCreateChapterFromDrag={handleCreateChapterFromDrag}
+          pendingRenameId={pendingRenameId}
+          onPendingRenameConsumed={clearPendingRename}
+          viewerScope={chapterViewerScope}
           onRenameChapter={onRenameChapter}
           onRemoveChapter={onRemoveChapter}
           onExportChapter={onExportChapter}

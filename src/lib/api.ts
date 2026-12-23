@@ -110,6 +110,21 @@ export function clearThumbCache(): Promise<number> {
   return invokeCmd<number>("clear_thumb_cache");
 }
 
+/** 隐藏主窗口到系统托盘（保留内存中的任务）；托盘图标单击或菜单可恢复。 */
+export function hideToTray(): Promise<void> {
+  return invokeCmd<void>("hide_to_tray");
+}
+
+/** 真正退出应用（跳过关闭询问；由退出确认弹窗确认后调用）。 */
+export function quitApp(): Promise<void> {
+  return invokeCmd<void>("quit_app");
+}
+
+/** 同步托盘右键菜单文案（切换界面语言时调用）。 */
+export function setTrayMenu(showLabel: string, quitLabel: string): Promise<void> {
+  return invokeCmd<void>("set_tray_menu", { showLabel, quitLabel });
+}
+
 // ---------- 系统对话框 ----------
 // 原生对话框统一由 Rust 侧弹出：用户真实选中的路径才会登记进会话白名单并返回，
 // 前端也不再持有 dialog 插件权限。标题与过滤器名称由前端按当前界面语言传入。

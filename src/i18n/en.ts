@@ -375,6 +375,17 @@ export const en = {
   "版本更新": "Updates",
   "检查是否有新版本 ↗": "Check for updates ↗",
   "© 2026 KomaBind · 更新记录见": "© 2026 KomaBind · Release notes:",
+  "本地处理，尊重版权": "Local processing, copyright respected",
+  "用户需确保输入素材拥有合法处理、修改、导出和发布权限。KomaBind 只在本机整理并打包已有图片，不提供素材、下载源或破解功能，也不会改变原素材版权归属；不得用于规避版权保护、传播违法内容或侵犯他人权益。": "You are responsible for ensuring that the images you import are legally obtained and that you have the right to process, modify, export, and publish them. KomaBind only organizes and packs existing images on your device; it provides no content, download sources, scraping, or circumvention features, and does not change the copyright ownership of your material. Do not use it to bypass copyright protection, distribute unlawful content, or infringe on others' rights.",
+  "打包、裁剪、重命名与覆盖导出可能改动或替换文件，请自行备份原图。本软件按 MIT 许可「按现状」提供，不附带任何担保；本页面不构成法律意见。": "Packing, cropping, renaming, and overwriting exports may modify or replace files, so back up your originals first. KomaBind is provided \"as is\" under the MIT License without any warranty; this page does not constitute legal advice.",
+  "查看完整免责声明 ↗": "Read the full disclaimer ↗",
+  "在浏览器打开完整免责声明": "Open the full disclaimer in your browser",
+  "第三方软件声明": "Third-party software notices",
+  "感谢支持 KomaBind 的开源项目及其贡献者。": "Thanks to the open-source projects and contributors that make KomaBind possible.",
+  "界面与交互": "UI and interaction",
+  "图片解码与 CBZ 打包": "Image decoding and CBZ packing",
+  "桌面框架与插件": "Desktop framework and plugins",
+  "各项版权归其作者所有。完整声明及附加许可见随包 THIRD-PARTY-LICENSES.md 和各组件的许可证文件。": "All rights belong to their respective authors. See the bundled THIRD-PARTY-LICENSES.md and each component's license file for the full notices and additional terms.",
 
   // ===== 设置：更新 =====
   "当前版本 v{{version}}": "Current version v{{version}}",
@@ -605,4 +616,69 @@ export const en = {
   "保存缩略图失败：{{err}}": "Failed to save thumbnail: {{err}}",
   "读取缓存目录失败：{{err}}": "Failed to read cache directory: {{err}}",
   "删除缓存文件失败：{{err}}": "Failed to delete cache file: {{err}}",
+  "欢迎使用 KomaBind": "Welcome to KomaBind",
+  "KomaBind 是由开源社区驱动的免费工具，所有功能均可免费使用。你可以自由转载与分享本软件，但请勿将其收费出售。所有图片与数据均在你的设备本地处理，不会上传到任何服务器。":
+    "KomaBind is a free tool driven by its open-source community, and every feature is free to use. You are welcome to redistribute and share this software, but please do not sell it. All images and data are processed locally on your device and are never uploaded to any server.",
+  "问题反馈与交流": "Feedback & discussion",
+  "本地处理，不上传你的素材": "Processed locally — your files are never uploaded",
+  "进入应用": "Get started",
+  "请先进入应用再拖入文件": 'Click "Get started" before dropping files',
+
+  // ===== 退出确认与系统托盘 =====
+  "退出 KomaBind？": "Quit KomaBind?",
+  "仍有 {{n}} 个任务尚未打包，退出后将丢失未保存的页序、裁剪与分话编辑。":
+    "{{n}} tasks have not been packed yet. Quitting will discard unsaved page order, crop, and chapter edits.",
+  "选择「最小化到托盘」可保留当前任务，点击托盘图标即可恢复。":
+    'Choose "Minimize to tray" to keep your tasks; click the tray icon to restore the window.',
+  "记住我的选择": "Remember my choice",
+  "最小化到托盘": "Minimize to tray",
+  "退出应用": "Quit application",
+  "已最小化到托盘，点击托盘图标可恢复": "Minimized to tray — click the tray icon to restore",
+  "正在处理中，请等待完成后再退出":
+    "Processing — please wait until it finishes before quitting",
+  "显示主窗口": "Show Main Window",
+  "退出 KomaBind": "Quit KomaBind",
+  "主窗口不存在": "Main window not found",
+  "隐藏主窗口失败：{{err}}": "Failed to hide the main window: {{err}}",
+  "创建托盘菜单项失败：{{err}}": "Failed to create a tray menu item: {{err}}",
+  "创建托盘菜单失败：{{err}}": "Failed to create the tray menu: {{err}}",
+  "托盘图标不存在": "Tray icon not found",
+  "更新托盘菜单失败：{{err}}": "Failed to update the tray menu: {{err}}",
+  "创建系统托盘失败：{{err}}": "Failed to create the system tray: {{err}}",
+
+  // ===== 设置 · 常规 =====
+  "常规": "General",
+  "关闭主窗口时": "When closing the main window",
+  "选择点击关闭、按 Esc 或退出应用时的默认行为；在退出确认弹窗中勾选「记住我的选择」也会同步更新此项。":
+    'Choose the default behavior when clicking close, pressing Esc, or quitting; ticking "Remember my choice" in the quit confirmation also updates this setting.',
+  "默认关闭行为": "Default close behavior",
+  "有未打包任务时按此设置执行；「每次询问」会在退出前弹出确认。":
+    'Applies when there are unpacked tasks; "Ask every time" shows a confirmation before quitting.',
+  "每次询问": "Ask every time",
+  "直接退出": "Quit directly",
+  "系统托盘": "System tray",
+  "选择「最小化到托盘」后，应用会隐藏到系统托盘（Windows 通知区域 / macOS 菜单栏）并保留当前任务；点击托盘图标恢复窗口，右键菜单可退出。":
+    'With "Minimize to tray" selected, the app hides to the system tray (Windows notification area / macOS menu bar) and keeps your tasks; click the tray icon to restore the window, or right-click the icon to quit.',
+
+  // ===== 分话视图增强 / 更多选项 =====
+  "前往设置": "Open settings",
+  "更多选项": "More options",
+  "分话视图": "Chapters view",
+  "分话视图大图翻页范围": "Page-turning range in the chapters view viewer",
+  "整本页序": "Whole-book page order",
+  "仅当前组内": "Current group only",
+  "双击分话视图中的缩略图打开大图后，←/→ 翻页的范围。「整本页序」与网格/列表一致；「仅当前组内」只在本话或未分组内翻页。":
+    'Range for ←/→ page turning after double-clicking a thumbnail in chapters view. "Whole-book page order" matches grid/list view; "Current group only" stays within the current chapter or unassigned pages.',
+  "整本页序：按整本书从第一页翻到最后一页；仅当前组内：翻到本话或未分组边界即停止。":
+    "Whole-book page order: turn from the first to the last page of the book; Current group only: stop at the boundary of the current chapter or unassigned pages.",
+  "分话视图查看大图的翻页范围可在「设置 → 更多选项」中调整":
+    "The page-turning range for the chapters view enlarged viewer can be changed in Settings → More options",
+  "{{name}}（双击查看大图，拖动可排序或移动归属）":
+    "{{name}} (double-click to view enlarged; drag to reorder or move)",
+  "拖到此处新建一话": "Drop here to create a chapter",
+  "也可在「未分组」上悬停片刻触发新建":
+    'You can also hover over "Unassigned" briefly to create one',
+  "松开新建「{{name}}」": 'Release to create "{{name}}"',
+  "松开移入目标话、调整顺序或新建一话":
+    "Release to move into a chapter, reorder, or create a new chapter",
 };

@@ -53,6 +53,8 @@ interface ImageViewerProps {
   chapterName?: string;
   /** 当前已勾选页数（用于批量「应用到已选页面」选项） */
   selectedCount?: number;
+  /** 「应用到全部页面」的总页数；缺省取 pages.length（分话视图按组翻页时传整本页数） */
+  totalCount?: number;
 }
 
 const MIN_ZOOM = 0.05;
@@ -97,6 +99,7 @@ export default function ImageViewer({
   onCrop,
   chapterName,
   selectedCount = 0,
+  totalCount,
 }: ImageViewerProps) {
   const t = useT();
   const page = pages[index];
@@ -162,9 +165,9 @@ export default function ImageViewer({
         label: t("已选 {{count}} 页", { count: selectedCount }),
       });
     }
-    opts.push({ id: "all", label: t("全部 {{n}} 页", { n: pages.length }) });
+    opts.push({ id: "all", label: t("全部 {{n}} 页", { n: totalCount ?? pages.length }) });
     return opts;
-  }, [chapterName, selectedCount, pages.length, t]);
+  }, [chapterName, selectedCount, pages.length, totalCount, t]);
   // 已选范围失效时（如切页后不属于某话）回退到「仅当前页」
   const effectiveScope: CropScope = scopeOptions.some((o) => o.id === scope)
     ? scope

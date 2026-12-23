@@ -33,7 +33,10 @@ export function CreateSourceDialog({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     firstRef.current?.focus();
@@ -161,7 +164,10 @@ export function TaskNameDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busyRef.current) cancelRef.current();
+      if (e.key === "Escape" && !busyRef.current) {
+        e.preventDefault();
+        cancelRef.current();
+      }
     };
     window.addEventListener("keydown", onKey);
     const el = inputRef.current;

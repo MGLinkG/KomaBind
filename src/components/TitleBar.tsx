@@ -49,8 +49,14 @@ function RestoreIcon() {
  * - macOS：原生交通灯浮在左侧，标题居中；
  * - Windows：窗口无系统边框，右侧渲染最小化 / 最大化 / 关闭按钮。
  * 整条标题栏为拖拽区域（双击切换最大化）。
+ * 关闭按钮不直接关窗：统一交给 onCloseRequest 走退出确认 / 最小化到托盘流程。
  */
-export default function TitleBar() {
+interface TitleBarProps {
+  /** 点击关闭按钮时触发；由 App 统一决定询问、最小化到托盘或退出。 */
+  onCloseRequest: () => void;
+}
+
+export default function TitleBar({ onCloseRequest }: TitleBarProps) {
   const t = useT();
   const [maximized, setMaximized] = useState(false);
 
@@ -93,9 +99,7 @@ export default function TitleBar() {
       .catch(() => {});
   };
   const close = () => {
-    currentWindow()
-      ?.close()
-      .catch(() => {});
+    onCloseRequest();
   };
 
   return (

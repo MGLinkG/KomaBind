@@ -9,7 +9,9 @@ import {
   chapterRangeLabel,
   defaultChapterName,
   movePagesBetweenChapters,
+  movePagesNearTarget,
   parseChapterNumber,
+  reorderGroupPages,
   planTaskExport,
   removePathsFromChapters,
   renamePathInChapters,
@@ -361,5 +363,81 @@ describe("分话拖拽归属移动", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("分话视图组内拖拽排序与跨话插入", () => {
+  const p = (n: number) => `/comic/${String(n).padStart(3, "0")}.jpg`;
+  const pathsOf = (list: PageImage[]) => list.map((x) => x.path);
+
+  it("组内排序只重排该组占据的槽位，不影响其他组页面位置", () => {
+    const list = pages(5); // 001..005
+    // 组 A 占 001,003,004（在整本页序中不连续）
+    const members = [p(1), p(3), p(4)];
+    // 把 004 拖到 003 上（arrayMove 语义：插入到 003 当前展示下标 1）
+    const next = reorderGroupPages(list, members, [p(4)], p(3));
+    expect(next && pathsOf(next)).toEqual([p(1), p(2), p(4), p(3), p(5)]);
+    // 其他组页面（002、005）保持原下标
+    expect(next![1].path).toBe(p(2));
+    expect(next![4].path).toBe(p(5));
+
+    // 把 001 拖到 004 上（展示下标 2）：组内变为 003,004,001
+    const next2 = reorderGroupPages(list, members, [p(1)], p(4));
+    expect(next2 && pathsOf(next2)).toEqual([p(3), p(2), p(4), p(1), p(5)]);
+  });
+
+  it("组内排序边界：拖到自身、非组内页或目标在移动集合中均返回 null", () => {
+    const list = pages(4);
+    const members = [p(1), p(2)];
+    expect(reorderGroupPages(list, members, [p(2)], p(2))).toBeNull();
+    expect(reorderGroupPages(list, members, [p(2)], p(3))).toBeNull();
+    expect(reorderGroupPages(list, members, [p(2), p(1)], p(1))).toBeNull();
+    expect(reorderGroupPages(list, members, [p(3)], p(1))).toBeNull();
+    // 反向拖到前一个页面上：arrayMove 语义，被拖页占据目标位置
+    expect(pathsOf(reorderGroupPages(list, members, [p(2)], p(1))!)).toEqual([
+      p(2),
+      p(1),
+      p(3),
+      p(4),
+    ]);
+  });
+
+  it("多选整组排序保持被拖页面的相对顺序，其他组的槽位不变", () => {
+    const list = pages(5);
+    const members = [p(1), p(2), p(4)];
+    // 拖 001、004 这个块到 002 的位置（展示下标 1）：剩余 [002]，插入到下标 1 → 002,001,004
+    // 该组占据整本页序的槽位 0/1/3，槽位 2 的 003 保持不动
+    const next = reorderGroupPages(list, members, [p(4), p(1)], p(2));
+    expect(next && pathsOf(next)).toEqual([p(2), p(1), p(3), p(4), p(5)]);
+  });
+
+  it("跨话插入按 before / after 把页面块放到目标页旁边，其他页面顺序不变", () => {
+    const list = pages(4);
+    expect(pathsOf(movePagesNearTarget(list, [p(1)], p(3), "before")!)).toEqual([
+      p(2),
+      p(1),
+      p(3),
+      p(4),
+    ]);
+    expect(pathsOf(movePagesNearTarget(list, [p(1)], p(3), "after")!)).toEqual([
+      p(2),
+      p(3),
+      p(1),
+      p(4),
+    ]);
+    expect(pathsOf(movePagesNearTarget(list, [p(1), p(2)], p(4), "after")!)).toEqual([
+      p(3),
+      p(4),
+      p(1),
+      p(2),
+    ]);
+  });
+
+  it("跨话插入边界：目标在移动集合中、无变化或不存在时返回 null", () => {
+    const list = pages(3);
+    expect(movePagesNearTarget(list, [p(1)], p(1), "before")).toBeNull();
+    expect(movePagesNearTarget(list, [p(2)], p(1), "after")).toBeNull();
+    expect(movePagesNearTarget(list, [p(1)], p(9), "before")).toBeNull();
+    expect(movePagesNearTarget(list, [p(9)], p(1), "before")).toBeNull();
   });
 });

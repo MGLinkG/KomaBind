@@ -8,3 +8,5 @@ export const REPO_OWNER = "MGLinkG";
 export const REPO_NAME = "KomaBind";
 export const GITHUB_REPO = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
 export const GITHUB_RELEASES = `${GITHUB_REPO}/releases`;
+export const GITHUB_DISCLAIMER = `${GITHUB_REPO}/blob/main/DISCLAIMER.md`;
+export const GITHUB_ISSUES = `${GITHUB_REPO}/issues`;
