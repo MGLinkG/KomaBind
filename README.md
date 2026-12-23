@@ -8,13 +8,6 @@
 
 把散页漫画打包成 **CBZ** 的本地桌面工具（Windows / macOS），支持批量、页序调整与分话打包，可直接导入 Tachiyomi / Komga / Kavita。
 
-[下载](https://github.com/MGLinkG/KomaBind/releases) · [使用说明](#使用) · [从源码构建](#从源码构建) · [安全](./SECURITY.md) · [贡献](./CONTRIBUTING.md)
-
-![release](https://img.shields.io/github/v/release/MGLinkG/KomaBind?label=release&color=7b75ff)
-![downloads](https://img.shields.io/github/downloads/MGLinkG/KomaBind/total?label=downloads&color=7b75ff)
-![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-7b75ff)
-![license](https://img.shields.io/badge/license-MIT-7b75ff)
-
 </div>
 
 ## 功能
