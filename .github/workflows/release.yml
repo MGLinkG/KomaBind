@@ -139,14 +139,22 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      # 上传产物保留了各自子目录（如 dmg/、macos/、nsis/），这里统一摊平到 assets/，
+      # 供 latest.json 生成、校验和计算与 Release 附件上传使用。
+      - name: Flatten downloaded artifacts
+        run: |
+          mkdir -p assets
+          find artifacts -type f -exec mv -t assets {} +
+          ls -la assets
+
       # 生成应用内更新读取的 latest.json（必须包含双平台签名，缺一即失败）
       - name: Generate latest.json
-        run: node scripts/generate-latest-json.mjs artifacts "$RELEASE_TAG"
+        run: node scripts/generate-latest-json.mjs assets "$RELEASE_TAG"
 
       # 为安装包附校验和，便于用户手动核对首次下载的文件完整性
       - name: Generate SHA256SUMS
         run: |
-          cd artifacts
+          cd assets
           rm -f SHA256SUMS.txt
           find . -maxdepth 1 -type f ! -name latest.json ! -name SHA256SUMS.txt -printf '%f\n' \
             | LC_ALL=C sort \
@@ -160,4 +168,4 @@ jobs:
           name: KomaBind ${{ env.RELEASE_TAG }}
           draft: false
           prerelease: false
-          files: artifacts/*
+          files: assets/*
