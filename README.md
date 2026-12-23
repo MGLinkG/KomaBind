@@ -1,157 +1,57 @@
 # KomaBind
 
-把散页漫画图片打包成 **CBZ** 漫画包的桌面工具。支持批量任务、页序调整与 ComicInfo 元数据，Tachiyomi / Komga / Kavita 等阅读器可直接导入。
+把散页漫画打包成 **CBZ** 的本地桌面工具（Windows / macOS），支持批量、页序调整与分话打包，供 Tachiyomi / Komga / Kavita 等阅读器导入。基于 Tauri 2 + Rust + React + TypeScript。
 
-跨平台（Windows / macOS），纯本地处理：图片不上传，界面不加载任何外部字体或 CDN 资源；仅在启动后与点击「检查更新」时访问 GitHub Releases 读取版本信息（更新包需通过内置公钥校验签名后才会安装）。基于 **Tauri 2 + Rust + React + TypeScript**。
+## 功能
 
-## 功能特性
+- **导入**：扫描文件夹（一级子目录 = 一本）、选多图创建，或直接拖入窗口。
+- **编辑**：自然排序、拖拽 / 箭头调序、行内重命名、增删页可撤销、双击大图预览。
+- **分话**：勾选页面建「话」，一话一 CBZ；支持话管理与未分组页处理。
+- **输出**：补零重命名、`ComicInfo.xml`、阅读方向、STORE 流式写 ZIP（不二次压缩）。
+- **体验**：缩略图缓存与预热、浅 / 深 / 纯黑主题、单实例唤醒、全中文安装界面、应用内验签更新。
 
-- **双入口建任务**
-  - 扫描文件夹：选一个根目录，每个第一层子目录自动成为一本，批量打包。
-  - 创建任务：弹窗选择「文件夹」或「图片（可多选）」，扫描后显示页数并预填默认任务名（文件夹名 / 第一张图片名），确认命名后创建一本。
-- **拖拽导入**：直接把**文件夹**拖入窗口即触发「扫描文件夹」（每个第一层子目录自动成为一本）；把**图片**拖入窗口即触发「创建任务」（收集图片后弹出命名确认）；拖拽悬停时显示对应提示遮罩，同时拖入文件夹与图片时分别处理。
-- **页序调整**：首次按文件名自然排序（2 在 10 前），支持拖拽排序、上下箭头微调；工具条**排序分段胶囊**：左半选择字段（文件名（自然排序）/ 修改时间 / 创建时间 / 文件大小 / 原始顺序），右半独立 ↑/↓ 方向按钮点一下立即翻转正/倒序（悬停气泡提示当前方向与点击效果），切换字段重置为升序，偏好跨启动记忆。
-- **流畅加载（缩略图缓存 + 全量预热）**：列表与网格不直接解码原图，后端在后台线程把原图缩成长边 512px 的 JPEG（质量 80）并缓存在系统应用缓存目录（路径 + 大小 + 修改时间作键，改名或改动自动重建）；导入或切换任务后立即按页序**全量预热**全部缩略图，工具条显示「准备缩略图 x/y」轻量进度，完成后滚动到任意位置直接显示、无占位等待。前端限制 6 路并发、同路径去重、记住已解析地址（上限 2 万条），滚动到尚未生成的页会插队优先处理。缓存上限 300 MB，超出自动淘汰最久未使用的文件；缩略图生成失败自动回退原图。大图查看与打包始终使用原图。
-- **全量渲染（可自定义上限）**：当前任务页数不超过设置上限（默认 300 页，可选 100 / 300 / 500 / 1000 页或不限）时，一次性渲染全部列表行 / 网格卡片，不裁剪 DOM，配合缩略图预热导入后直接可浏览；超过上限自动回退虚拟滚动，避免超长列表卡顿。上限可在「设置 → 性能」中随时调整，立即生效。
-- **图片缩放**：列表（4 档：80% / 100% / 125% / 150%）与网格（6 档：60% / 80% / 100% / 125% / 150% / 200%）各自独立档位并分别记忆；支持 **Ctrl/⌘ + 滚轮**（触控板双指捏合等效）与顶部悬浮工具条上的 `− 滑杆 + 百分比` 控件，点击百分比重置 100%；缩放时保持首个可见页不跳动，虚拟滚动 / 全量渲染与拖拽排序同步重算。
-- **增删页面**：页序区右上角「＋ 添加图片」可向当前任务追加图片（自动去重、追加到末尾）；列表/网格中悬停每页可移除单页（仅移出打包列表，不动磁盘文件），提示条支持一键撤销。
-- **行内重命名**：左侧任务名、右侧页面文件名均支持**双击**或悬停**铅笔图标**行内改名（Enter/失焦保存，Esc 取消）；任务名同时作为导出文件名，页面改名会同步重命名磁盘文件（自动保留扩展名，校验非法字符与重名）。
-- **大图查看器**：列表/网格中**双击缩略图**打开全屏遮罩 Lightbox，默认适应窗口；支持上一张/下一张（按钮与 ← →）、滚轮与按钮缩放、放大后拖拽平移、适应窗口 / 1:1 切换、底部信息条（页码 / 文件名 / 像素尺寸 / 缩放比例）；Esc 关闭，工具栏可删除当前页（自动跳下一张，可撤销）。
-- **分话打包（一话一 CBZ）**：任务内可创建多个「话」并持久保存在任务中。在列表/网格中点击工具条「选择分话」进入分话选择模式（点击勾选、Shift 连续选、全选/清除、Esc 退出）；选中若干页后点「打包为 1 话」或点「完成」都会弹出命名弹窗（取消返回选择并保留勾选），输入话名（默认中文数字递增：第一话、第二话…），可「仅保存」或「保存并导出 CBZ」；弹窗会提示选中页将从哪些原话移出、是否会把原话移空，保存后提示条提供「查看分话」入口。同一页最多属于一个话，选中已属其他话的页会自动移入新话（原话移空则自动删除）；话内页序始终遵循当前整本页序，重命名页 / 删除页（可撤销，恢复话归属）/ 拖拽排序会自动同步。列表与网格每页显示所属话的彩色徽标；工具条视图切换新增「分话」视图，按话分组展示缩略图，每组显示页数、页码范围与「导出本话 / 重命名 / 删除」，并显示未分组页面；「打包信息」抽屉新增**分话**分区（话列表、页数、页码范围、未分组页数、「导出全部话」「管理分话」）。有分话后底部主按钮变为「导出全部话（N 话）」并另置「整本打包」；导出全部话时若有未分组页会先弹确认，可选择忽略或另存为 `书名-未分组.cbz`；每话输出 `书名-话名.cbz`（同名自动加 `_2`）。「批量打包全部」遇到已分话的任务按话拆分输出，未分话任务仍整本输出。分话导出时 ComicInfo.xml 的 `Title` 为 `书名-话名`，其余元数据沿用任务；单话的页码从 001 重新编号。未分话时行为与原整本打包完全一致。
-- **元数据**：书名（兼作输出文件名）、作者、系列、卷号。
-- **阅读方向**：从左往右 / 从右往左（日漫）。
-- **补零重命名**：页面命名为 `001`、`002`…，避免阅读器按字典序把第 10 页排到第 2 页前。
-- **ComicInfo.xml**：写入书名、作者、系列、卷号、页数、阅读方向；日漫右翻依赖此文件。
-- **STORE 流式写入**：ZIP 不二次压缩，画质与体积≈原图之和，且不把整本读进内存，超大本也不会爆内存。
-- **设置与外观**：左下角「设置」打开「左侧分类导航 + 右侧内容」设置窗口；外观页支持颜色主题（浅色 / 深色 / 跟随系统）、**纯黑深色**开关（OLED 模式：背景纯黑、去光晕与蓝紫调，仅深色主题生效）、强调色（7 种预设色板）、界面密度（标准 / 紧凑）、动态效果（标准 / 减弱）与恢复默认；**性能**页可自定义「全量渲染上限」；**缓存**页展示缩略图缓存占用、数量、上限与目录位置，并支持一键清理（不影响原图与打包）；另含关于与更新页。
-- **应用内更新**：启动后静默检查新版本（开发模式不自动检查），发现新版本时在标题栏下方显示提示条并点亮「设置」按钮角标（提示条可关闭）。进入 设置 → 更新 可查看更新日志，点击「下载并安装」在应用内下载、校验签名并安装：macOS 完成后由你决定何时重启（重启前若存在未导出任务会再次确认，避免丢失任务与页序、分话调整）；Windows 下载完成后自动退出应用，由中文安装器静默安装并自动重启。检查或安装失败时可重试，或打开发布页手动下载。
-- **沉浸式页序**：页序满幅显示，顶部悬浮工具条（书名/页数·话数/列表·网格·分话切换/排序分段胶囊/图片缩放滑杆/选择分话/添加图片），右下角「打包信息」悬浮按钮打开右侧抽屉编辑书籍信息、查看与管理分话、调整打包选项。
-- **统一标题栏**：自绘标题栏直接透出应用主题背景，随外观设置（浅色 / 深色 / 纯黑）同步切换，不再出现与界面割裂的系统标题栏底色；macOS 保留原生交通灯（透明 Overlay 标题栏），Windows 使用自绘最小化 / 最大化 / 关闭按钮与自定义拖拽区。
-- **单实例**：再次双击应用或从启动台 / Dock 打开时不会新开窗口，而是恢复并聚焦已打开的主窗口（macOS 点击 Dock 图标同样会恢复最小化或隐藏的窗口）。开发模式（`tauri dev`）不启用，避免与已安装的正式版互相拦截。
-- **中文安装包**：Windows NSIS 安装 / 卸载向导固定为简体中文（不显示语言选择）；macOS DMG 带中文拖拽安装指引背景与「应用程序」快捷方式，打开后按图示拖入即可完成安装。
+支持 JPG / PNG / WebP / GIF / BMP，输出 `.cbz`。
 
-## 输入与输出
+## 使用
 
-| 输入 | 输出 |
-| --- | --- |
-| 多张图片（JPG / PNG / WebP / GIF / BMP） | 单个 `.cbz` 漫画包 |
-| 整个文件夹（递归读入） | 批量时每本输出为 `输出目录/书名.cbz` |
-| 任务内选中的部分页面（一话） | 单话导出默认 `书名-话名.cbz`（如 `海贼王-第一话.cbz`）；全部话导出到所选目录，每话一个 CBZ |
-
-CBZ 本质是 ZIP，扩展名可互改，改回 `.zip` 可用任意解压软件打开。
+1. 扫描文件夹或拖入图片建任务，调整页序。
+2. 点「打包信息」填写书名、作者等元数据。
+3. 点「打包当前为 CBZ」，或「选择分话」后「导出全部话」；「批量打包全部」导出所有任务。
 
 ## 下载
 
-前往 [Releases](https://github.com/MGLinkG/KomaBind/releases) 下载对应平台的安装包。每个 Release 同时附带 `SHA256SUMS.txt` 与更新包签名 `.sig`，首次下载后建议核对校验和：
+前往 [Releases](https://github.com/MGLinkG/KomaBind/releases) 下载。附带 `SHA256SUMS.txt` 与 `.sig`，建议核对：
 
 ```bash
-# macOS / Linux：在与安装包同目录执行
-shasum -a 256 -c SHA256SUMS.txt
-# Windows：用 certutil 计算后与 SHA256SUMS.txt 中对应行比对
-certutil -hashfile KomaBind_<版本>_x64-setup.exe SHA256
+shasum -a 256 -c SHA256SUMS.txt                         # macOS / Linux
+certutil -hashfile KomaBind_<版本>_x64-setup.exe SHA256 # Windows
 ```
 
-> **应用内更新**：从 v0.1.2 起支持在应用内直接下载并安装更新（设置 → 更新）。v0.1.1 及更早版本不含更新器，需手动下载一次新版本安装包。
-
-> ⚠️ **macOS 用户**：v1 版本未做 Apple 签名公证，首次打开可能被 Gatekeeper 拦截。请**右键点击应用 → 打开 → 打开**即可（DMG 安装窗口底部也有相同提示）。后续版本会视情况加入签名。
+v0.1.2 起支持应用内更新；macOS 未做公证，首次打开若被拦截请右键 → 打开。
 
 ## 从源码构建
 
-### 环境要求
-
-- [Node.js](https://nodejs.org/) 22+
-- [Rust](https://www.rust-lang.org/tools/install) stable（1.90+，通过 rustup 安装；更新插件要求）
-- macOS：Xcode Command Line Tools；Windows：Microsoft C++ Build Tools
-
-### 步骤
+需 Node.js 22+、Rust 1.90+（macOS：Xcode CLT；Windows：MSVC Build Tools）。
 
 ```bash
-# 1. 安装前端依赖
 npm install
-
-# 2. 开发模式（热更新）
-npm run tauri:dev
-
-# 3. 打包发布产物（在 src-tauri/target/release/bundle 下）
-npm run tauri:build
-
-# 4. 可选：类型检查与单元测试
-npm run typecheck              # TypeScript 类型检查
-npm test                       # 前端单元测试（Vitest）
-(cd src-tauri && cargo test)   # Rust 单元测试
+npm run tauri:dev        # 开发
+npm run tauri:build      # 构建，产物在 src-tauri/target/release/bundle
+npm run typecheck && npm test && (cd src-tauri && cargo test)  # 测试
 ```
 
-产物位置：
-- macOS：`src-tauri/target/release/bundle/macos/KomaBind.app`
-- Windows：`src-tauri/target/release/bundle/nsis/*.exe`
-
-### 生成安装程序
-
-| 平台 | 本地命令 | 产物 |
-| --- | --- | --- |
-| macOS (Apple Silicon) | `npm run build:dmg` | `src-tauri/target/release/bundle/dmg/KomaBind_<版本>_aarch64.dmg`（UDZO） |
-| Windows | 在 Windows 上执行 `npm run tauri:build` | `src-tauri/target/release/bundle/nsis/KomaBind_<版本>_x64-setup.exe` |
-
-- **安装包语言**：Windows NSIS 安装 / 卸载向导固定简体中文（不显示语言选择）；macOS DMG 使用 `src-tauri/dmg/background.png` 中文安装指引背景与「应用程序」快捷方式，背景图可用 `swift scripts/make-dmg-background.swift` 重新生成。
-- macOS 上 `scripts/build-dmg.sh` 优先调用 Tauri 内置 DMG 打包（带中文背景与窗口布局）；若遇到受限沙箱中 `bundle_dmg.sh` 的 `grep` 兼容错误，会自动回退到系统 `hdiutil` 生成 DMG（仍含「应用程序」快捷方式，但无 Finder 窗口背景）。macOS 无法直接交叉编译 Windows NSIS 安装包。
-- **更新包签名**：基础配置不生成应用内更新包，方便任何人本地构建安装包；发布构建通过 `--config src-tauri/tauri.updater.conf.json` 开启 `createUpdaterArtifacts`，并需要设置 `TAURI_SIGNING_PRIVATE_KEY`（私钥内容或路径）与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。公钥位于 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey`。**请妥善备份私钥与密码：一旦丢失将无法再为后续版本签名，已安装用户只能手动重新安装。**
-
-**推荐：用 CI 一次产出双平台安装程序、更新包与签名并发布**。推送 `v*` 标签（或在 Actions 页手动触发 `Release` 并填写 `tag`，如 `v0.1.2`），工作流会并行构建 macOS universal DMG（含 `.app.tar.gz` 更新包与 `.sig`）与 Windows NSIS exe（含 `.exe.sig`），在 release job 生成 `latest.json` 与 `SHA256SUMS.txt`，连同安装包一起附加到对应 GitHub Release；应用内更新通过 `https://github.com/MGLinkG/KomaBind/releases/latest/download/latest.json` 读取版本信息。CI 使用仓库 Secrets `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 完成签名，且私钥仅注入实际执行 `tauri build` 的步骤：
-
-```bash
-git tag v0.1.2
-git push origin v0.1.2
-```
-
-## 使用说明
-
-1. **建任务**：点「扫描文件夹」选择漫画根目录（每个子目录 = 一本），或点「创建任务」选择文件夹/图片并确认任务名。
-2. **调页序**：拖拽行或用上下箭头微调；工具条上的排序分段胶囊左半选择字段（文件名/修改时间/创建时间/文件大小/原始顺序），右半箭头点一下翻转正/倒序。用工具条缩放滑杆或 Ctrl/⌘ + 滚轮调整缩略图大小。
-3. **填信息**：点右下角「打包信息」，填写书名、作者、系列、卷号，选择阅读方向与打包开关。
-4. **打包**：未分话时点「打包当前为 CBZ」导出整本；有分话后底部主按钮变为「导出全部话（N 话）」，旁边保留「整本打包」；「批量打包全部」把所有任务导出到指定目录（已分话任务按话拆分，未分话任务整本输出；同名自动追加 `_2`、`_3`）。
-5. **分话打包**：在列表/网格点「选择分话」，勾选属于同一话的页面（Shift 可连选），点「打包为 1 话」或「完成」输入话名并选择「仅保存」或「保存并导出 CBZ」。切到「分话」视图可查看各话、重命名/删除话、单独导出某话，或点「导出全部话」一次导出 `书名-第一话.cbz`、`书名-第二话.cbz`…；如有未分组页会先弹确认，可忽略或另存为 `书名-未分组.cbz`。未分组的页保持原样，仍可用「整本打包 / 打包当前为 CBZ」整本导出。
-6. **更新**：新版本发布后，启动应用会静默检查；发现新版本时标题栏下方出现提示条、设置按钮出现角标，点击「查看更新」或进入 设置 → 更新 查看说明并点「下载并安装」。macOS 安装完成后点「立即重启」生效；Windows 下载完成后会自动退出、安装并重启。
-
-### 两个关键开关
-
-- **补零重命名**：建议保持开启，修正 `1、10、2` 的翻页乱序。
-- **ComicInfo.xml**：媒体库展示与日漫右翻都依赖它；不需要时可关闭，只打包图片。
+macOS DMG：`npm run build:dmg`。推送 `v*` 标签触发 CI 自动构建双平台安装包、更新包签名、`latest.json` 与 `SHA256SUMS.txt` 并发布 Release；发布构建需 `--config src-tauri/tauri.updater.conf.json` 与签名密钥。
 
 ## 项目结构
 
 ```
-koma-bind/
-├── src/                  # 前端（React + TS）
-│   ├── components/       # 任务队列、页序拖拽、分话视图、元数据表单等
-│   ├── lib/              # Tauri API 封装、主题管理、分话逻辑、缩略图调度、应用内更新
-│   ├── styles/           # 设计系统 token + 组件样式（浅/深主题）
-│   └── App.tsx
-├── src-tauri/            # Rust 后端
-│   ├── dmg/              # macOS DMG 中文安装指引背景图
-│   └── src/
-│       ├── scanner.rs    # 目录扫描、图片过滤、自然排序
-│       ├── packer.rs     # CBZ 打包（STORE 流式写 ZIP、补零重命名）
-│       ├── comicinfo.rs  # ComicInfo.xml 生成
-│       ├── thumbnails.rs # 缩略图生成与缓存淘汰
-│       ├── models.rs     # 数据模型
-│       ├── access.rs     # 会话级路径授权白名单（命令访问文件前校验）
-│       └── lib.rs        # Tauri commands、单实例与插件注册
-├── scripts/              # latest.json 生成、DMG 背景图生成与本地 DMG 打包脚本
-└── .github/workflows/    # Tag 触发，自动构建 Win/Mac、签名并发布 Release
+src/          # React + TS 前端
+src-tauri/    # Rust 后端（scanner / packer / comicinfo / thumbnails / access / lib）
+scripts/      # DMG、latest.json 与签名相关脚本
 ```
-
-## 技术栈
-
-Tauri 2（tauri-plugin-updater / single-instance / process）· Rust（zip / walkdir / natord / image）· React 18 · TypeScript · Vite · @tanstack/react-virtual（虚拟滚动）· dnd-kit（拖拽排序）· Vitest（单元测试）
 
 ## 安全与合规
 
-- **许可证**：代码以 [MIT](./LICENSE) 开源，`package.json` 与 `Cargo.toml` 均已声明 `MIT`；图标与 DMG 背景图由 `scripts/` 下的脚本生成，不包含第三方图片、字体或漫画素材。
-- **安全报告**：请按 [SECURITY.md](./SECURITY.md) 通过 GitHub 私密漏洞报告提交，不要公开提交 Issue；参与贡献请先阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
-- **权限边界**：应用不申请 shell / 文件系统 / HTTP 插件；外部链接只能打开本项目固定的 GitHub 地址；后端对缩略图、重命名、排序与打包统一执行会话级路径白名单校验（`src-tauri/src/access.rs`），打包输出仅允许 `.cbz` 文件。
-- **发布完整性**：应用内更新使用内置 minisign 公钥校验签名；Release 资产附带 `SHA256SUMS.txt` 与 `.sig`；CI 默认最小权限并固定第三方 Action 的 commit SHA。
-- **已知限制**：安装包未做 Windows 代码签名与 Apple 公证，首次运行可能被系统提示；详见 SECURITY.md。
-
-## 开源协议
+[MIT](./LICENSE) 开源，无第三方素材；纯本地处理，路径白名单校验且仅输出 `.cbz`，更新包公钥验签；未做 Windows 代码签名与 Apple 公证。详见 [SECURITY.md](./SECURITY.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 [MIT](./LICENSE) © KomaBind contributors
