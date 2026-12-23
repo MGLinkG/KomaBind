@@ -19,11 +19,14 @@ jobs:
   build-macos:
     permissions:
       contents: read
-    runs-on: macos-latest
+    # arm64 托管 runner 容量紧张会长时间排队并被取消；通用包可在 Intel 标准 runner 上交叉构建
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # workflow_dispatch 时构建指定 tag 的代码（push tag 时为空，走默认 github.ref）
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -74,6 +77,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # workflow_dispatch 时构建指定 tag 的代码（push tag 时为空，走默认 github.ref）
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -125,6 +130,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          # workflow_dispatch 时构建指定 tag 的代码（push tag 时为空，走默认 github.ref）
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
 
       - name: Validate release tag
         run: |
