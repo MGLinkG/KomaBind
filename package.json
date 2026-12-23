@@ -1,6 +1,6 @@
 {
   "name": "koma-bind",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "license": "MIT",
   "description": "KomaBind — 把散页漫画图片打包成 CBZ，支持批量任务、页序调整与 ComicInfo 元数据。",
@@ -14,7 +14,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "build:dmg": "bash scripts/build-dmg.sh"
+    "build:dmg": "bash scripts/build-dmg.sh",
+    "licenses": "node scripts/generate-third-party-licenses.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.1.0",

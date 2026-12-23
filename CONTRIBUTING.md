@@ -31,6 +31,7 @@ npm test               # 前端单元测试（Vitest）
 - 不要在 CI 中把签名密钥放到 job 级 `env`，也不要将未经校验的表达式直接拼进 `run:` 脚本。
 - 不要引入 `eval`、`innerHTML`、`dangerouslySetInnerHTML` 或远程脚本 / 样式 / 字体。
 - 新增依赖前确认其许可证与维护状态；优先选择 MIT / Apache-2.0 / BSD / ISC 等宽松许可。
+- 新增或升级依赖后运行 `npm run licenses` 刷新 `THIRD-PARTY-LICENSES.md`，随安装包分发的许可清单须与 `package-lock.json`、`Cargo.lock` 保持一致。
 - 安全问题请按 [SECURITY.md](./SECURITY.md) 私密报告，不要公开提交 Issue。
 
 ## 提交与 PR
