@@ -14,6 +14,8 @@ export default function EmptyState({ onScan, onCreateTask }: EmptyStateProps) {
         创建任务：选择文件夹或图片，确认任务名后新建一本。
         <br />
         支持补零重命名、ComicInfo 元数据与日漫右翻。
+        <br />
+        也可以直接把文件夹或图片拖进窗口。
       </p>
       <div className="actions">
         <button className="btn btn-primary" onClick={onScan}>

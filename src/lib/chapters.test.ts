@@ -1,0 +1,236 @@
+import { describe, expect, it } from "vitest";
+import {
+  addChapter,
+  buildChapterTask,
+  buildUnassignedTask,
+  chapterFileStem,
+  chapterNumberFromName,
+  chapterRangeLabel,
+  defaultChapterName,
+  parseChapterNumber,
+  planTaskExport,
+  removePathsFromChapters,
+  renamePathInChapters,
+  selectionChapterImpact,
+  toChineseNumber,
+  unassignedFileStem,
+  unassignedPages,
+} from "./chapters";
+import type { Chapter, ComicTask, PageImage } from "@/types";
+
+function pages(n: number): PageImage[] {
+  return Array.from({ length: n }, (_, i) => ({
+    path: `/comic/${String(i + 1).padStart(3, "0")}.jpg`,
+    filename: `${String(i + 1).padStart(3, "0")}.jpg`,
+  }));
+}
+
+function task(chapterList: Chapter[] = []): ComicTask {
+  return {
+    id: "t1",
+    title: "海贼王",
+    author: "尾田",
+    series: "OnePiece",
+    volume: "1",
+    readingDirection: "RightToLeft",
+    pages: pages(6),
+    sourceDir: null,
+    chapters: chapterList,
+  };
+}
+
+describe("中文数字与默认话名", () => {
+  it("数字转中文数字", () => {
+    expect(toChineseNumber(1)).toBe("一");
+    expect(toChineseNumber(9)).toBe("九");
+    expect(toChineseNumber(10)).toBe("十");
+    expect(toChineseNumber(11)).toBe("十一");
+    expect(toChineseNumber(20)).toBe("二十");
+    expect(toChineseNumber(21)).toBe("二十一");
+    expect(toChineseNumber(99)).toBe("九十九");
+    expect(toChineseNumber(100)).toBe("100");
+  });
+
+  it("解析第 X 话序号", () => {
+    expect(parseChapterNumber("一")).toBe(1);
+    expect(parseChapterNumber("十")).toBe(10);
+    expect(parseChapterNumber("十二")).toBe(12);
+    expect(parseChapterNumber("二十三")).toBe(23);
+    expect(parseChapterNumber("7")).toBe(7);
+    expect(parseChapterNumber("零")).toBeNull();
+    expect(chapterNumberFromName("第 12 话")).toBe(12);
+    expect(chapterNumberFromName("第一话")).toBe(1);
+    expect(chapterNumberFromName("序章")).toBeNull();
+  });
+
+  it("默认话名递增：无话为第一话，已有话取最大序号 + 1", () => {
+    expect(defaultChapterName([])).toBe("第一话");
+    expect(defaultChapterName([{ name: "第一话" }, { name: "第二话" }])).toBe("第三话");
+    expect(defaultChapterName([{ name: "第一话" }, { name: "第五话" }])).toBe("第六话");
+    expect(defaultChapterName([{ name: "序章" }])).toBe("第二话");
+  });
+});
+
+describe("话归属操作", () => {
+  it("创建话会从原话移出选中页并清理空话", () => {
+    const before: Chapter[] = [
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg"] },
+    ];
+    const after = addChapter(
+      before,
+      { id: "new", name: " 新的一话 ", paths: ["/comic/002.jpg", "/comic/003.jpg"] },
+      pages(6),
+    );
+    // 原第一话只剩 001，第二话被移空后删除，新话按整本页序排列
+    expect(after).toEqual([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg"] },
+      { id: "new", name: "新的一话", paths: ["/comic/002.jpg", "/comic/003.jpg"] },
+    ]);
+  });
+
+  it("同一页不会出现在两个话中", () => {
+    const after = addChapter(
+      [{ id: "a", name: "第一话", paths: ["/comic/001.jpg"] }],
+      { id: "b", name: "第二话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+      pages(6),
+    );
+    const all = after.flatMap((c) => c.paths);
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("删除页会从话中移除并清理空话", () => {
+    const before: Chapter[] = [
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/002.jpg", "/comic/003.jpg"] },
+    ];
+    expect(removePathsFromChapters(before, ["/comic/001.jpg", "/comic/002.jpg"])).toEqual([
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg"] },
+    ]);
+    // 未命中任何话时返回原引用
+    expect(removePathsFromChapters(before, ["/comic/999.jpg"])).toBe(before);
+  });
+
+  it("重命名页会同步替换话中的路径", () => {
+    const before: Chapter[] = [{ id: "a", name: "第一话", paths: ["/comic/001.jpg"] }];
+    expect(renamePathInChapters(before, "/comic/001.jpg", "/comic/renamed.jpg")).toEqual([
+      { id: "a", name: "第一话", paths: ["/comic/renamed.jpg"] },
+    ]);
+    expect(renamePathInChapters(before, "/other.jpg", "/x.jpg")).toBe(before);
+  });
+});
+
+describe("话内页面顺序、范围与导出", () => {
+  it("话内页面按整本页序过滤，未分组页排除在外", () => {
+    const t = task([
+      { id: "a", name: "第一话", paths: ["/comic/004.jpg", "/comic/002.jpg"] },
+    ]);
+    const sub = buildChapterTask(t, t.chapters[0]);
+    expect(sub?.pages.map((p) => p.filename)).toEqual(["002.jpg", "004.jpg"]);
+    expect(sub?.title).toBe("海贼王-第一话");
+    expect(sub?.author).toBe("尾田");
+    expect(unassignedPages(t.pages, t.chapters).map((p) => p.filename)).toEqual([
+      "001.jpg",
+      "003.jpg",
+      "005.jpg",
+      "006.jpg",
+    ]);
+  });
+
+  it("页码范围标签区分连续、单页与不连续", () => {
+    const ps = pages(6);
+    expect(chapterRangeLabel(ps, { paths: ["/comic/002.jpg"] })).toBe("第 2 页");
+    expect(
+      chapterRangeLabel(ps, { paths: ["/comic/002.jpg", "/comic/003.jpg", "/comic/004.jpg"] }),
+    ).toBe("第 2–4 页");
+    expect(chapterRangeLabel(ps, { paths: ["/comic/002.jpg", "/comic/005.jpg"] })).toBe(
+      "共 2 页（不连续）",
+    );
+    expect(chapterRangeLabel(ps, { paths: [] })).toBe("0 页");
+  });
+
+  it("空话不生成导出任务", () => {
+    expect(buildChapterTask(task(), { id: "x", name: "空话", paths: [] })).toBeNull();
+    expect(
+      buildChapterTask(task(), { id: "x", name: "空话", paths: ["/missing.jpg"] }),
+    ).toBeNull();
+  });
+
+  it("导出文件主干为 书名-话名 并清洗非法字符", () => {
+    expect(chapterFileStem("海贼王", "第一话")).toBe("海贼王-第一话");
+    expect(chapterFileStem("A/B", "第1话:序")).toBe("A_B-第1话_序");
+  });
+
+  it("未分组页另存任务：标题为 书名-未分组，无未分组页返回 null", () => {
+    const t = task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+    ]);
+    const extra = buildUnassignedTask(t);
+    expect(extra?.title).toBe("海贼王-未分组");
+    expect(extra?.pages.map((p) => p.filename)).toEqual([
+      "003.jpg",
+      "004.jpg",
+      "005.jpg",
+      "006.jpg",
+    ]);
+    expect(unassignedFileStem("A/B")).toBe("A_B-未分组");
+
+    const full = task([{ id: "a", name: "第一话", paths: pages(6).map((p) => p.path) }]);
+    expect(buildUnassignedTask(full)).toBeNull();
+  });
+
+  it("导出规划：未分话整本、已分话按话拆分、可选附带未分组另存", () => {
+    const plain = task();
+    const plainPlan = planTaskExport(plain, false);
+    expect(plainPlan).toEqual({
+      whole: true,
+      drafts: [plain],
+      chapterCount: 0,
+      unassignedPages: 0,
+    });
+
+    const split = task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg"] },
+    ]);
+    const onlyChapters = planTaskExport(split, false);
+    expect(onlyChapters.whole).toBe(false);
+    expect(onlyChapters.chapterCount).toBe(2);
+    expect(onlyChapters.unassignedPages).toBe(3);
+    expect(onlyChapters.drafts.map((t) => t.title)).toEqual(["海贼王-第一话", "海贼王-第二话"]);
+
+    const withUnassigned = planTaskExport(split, true);
+    expect(withUnassigned.chapterCount).toBe(2);
+    expect(withUnassigned.unassignedPages).toBe(3);
+    expect(withUnassigned.drafts.map((t) => t.title)).toEqual([
+      "海贼王-第一话",
+      "海贼王-第二话",
+      "海贼王-未分组",
+    ]);
+    expect(withUnassigned.drafts[2].pages).toHaveLength(3);
+  });
+
+  it("全部分话时导出规划不带未分组任务", () => {
+    const all = task([
+      { id: "a", name: "第一话", paths: pages(6).map((p) => p.path) },
+    ]);
+    const plan = planTaskExport(all, true);
+    expect(plan.unassignedPages).toBe(0);
+    expect(plan.drafts.map((t) => t.title)).toEqual(["海贼王-第一话"]);
+  });
+
+  it("选择影响：统计从各话移出的页数与被移空的话", () => {
+    const chapters: Chapter[] = [
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg", "/comic/004.jpg"] },
+      { id: "c", name: "第三话", paths: ["/comic/005.jpg"] },
+    ];
+    expect(selectionChapterImpact(chapters, [])).toEqual([]);
+    expect(
+      selectionChapterImpact(chapters, ["/comic/001.jpg", "/comic/002.jpg", "/comic/003.jpg"]),
+    ).toEqual([
+      { name: "第一话", moved: 2, emptied: true },
+      { name: "第二话", moved: 1, emptied: false },
+    ]);
+  });
+});

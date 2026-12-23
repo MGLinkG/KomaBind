@@ -1,15 +1,18 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import Sidebar from "@/components/Sidebar";
-import TaskEditor from "@/components/TaskEditor";
+import TaskEditor, { type EditorView } from "@/components/TaskEditor";
+import TitleBar from "@/components/TitleBar";
 import EmptyState from "@/components/EmptyState";
 import SettingsModal from "@/components/SettingsModal";
+import ExportChapterDialog from "@/components/ExportChapterDialog";
 import {
   CreateSourceDialog,
   TaskNameDialog,
   type CreatePreview,
 } from "@/components/CreateTaskDialog";
-import { GearIcon } from "@/components/Icons";
+import { GearIcon, ImageIcon, ScanIcon } from "@/components/Icons";
 import {
   DEFAULT_SORT,
   isValidSortState,
@@ -18,6 +21,7 @@ import {
   type SortState,
 } from "@/components/SortMenu";
 import {
+  classifyDropPaths,
   collectPages,
   createTask,
   packBatch,
@@ -29,6 +33,18 @@ import {
   scanDirectory,
   sortPages,
 } from "@/lib/api";
+import {
+  addChapter,
+  buildChapterTask,
+  chapterFileStem,
+  defaultChapterName,
+  newChapterId,
+  planTaskExport,
+  removeChapter as removeChapterFromList,
+  removePathsFromChapters,
+  renameChapter,
+  renamePathInChapters,
+} from "@/lib/chapters";
 import { useAppearance } from "@/lib/appearance";
 import {
   basename,
@@ -37,9 +53,14 @@ import {
   sanitizeFilename,
 } from "@/lib/filename";
 import { usePersistentState } from "@/lib/storage";
+import { cancelPrewarm, prewarmThumbnails } from "@/lib/thumbnails";
+import {
+  DEFAULT_RENDER_LIMIT,
+  RENDER_LIMIT_KEY,
+  sanitizeRenderLimit,
+} from "@/lib/renderLimit";
 import { GITHUB_REPO, GITHUB_RELEASES } from "@/lib/updates";
-import type { PageViewMode } from "@/components/PageList";
-import type { ComicTask, PackOptions, PageImage } from "@/types";
+import type { Chapter, ComicTask, PackOptions, PageImage } from "@/types";
 
 interface Toast {
   id: string;
@@ -60,6 +81,32 @@ interface PendingCreate extends CreatePreview {
   sourceDir: string | null;
 }
 
+/** 拖拽悬停遮罩的类型：按拖入内容提示松开后将触发的行为。 */
+type DragKind = "unknown" | "folder" | "images" | "mixed" | "other";
+
+const DROP_HINTS: Record<DragKind, { title: string; desc: string }> = {
+  unknown: {
+    title: "松开以导入",
+    desc: "文件夹按「扫描文件夹」处理，图片将新建任务",
+  },
+  folder: {
+    title: "松开以扫描文件夹",
+    desc: "每个第一层子目录自动成为一本，批量打包",
+  },
+  images: {
+    title: "松开以创建任务",
+    desc: "把图片合并为一本，松开后可确认任务名",
+  },
+  mixed: {
+    title: "松开以导入",
+    desc: "文件夹按「扫描文件夹」处理，图片将新建任务",
+  },
+  other: {
+    title: "仅支持文件夹或图片",
+    desc: "支持 jpg / png / webp / gif / bmp 图片，拖入文件夹则扫描整库",
+  },
+};
+
 /** 为页面补上原始序号（不覆盖已有 origIndex），用于「原始顺序」排序。 */
 function withOriginalOrder(pages: PageImage[]): PageImage[] {
   return pages.map((p, i) => (p.origIndex === undefined ? { ...p, origIndex: i } : p));
@@ -76,17 +123,33 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 按话导出前的未分组页确认弹窗（当前任务 / 批量打包）
+  const [exportDialog, setExportDialog] = useState<
+    { kind: "current" } | { kind: "batch" } | null
+  >(null);
   // 创建任务流程：来源选择弹窗 → 命名弹窗（含页数预览）
   const [createChooserOpen, setCreateChooserOpen] = useState(false);
   const [pendingCreate, setPendingCreate] = useState<PendingCreate | null>(null);
+  // 拖拽导入：悬停遮罩类型（null 表示当前未在拖拽）
+  const [dragKind, setDragKind] = useState<DragKind | null>(null);
   // 布局偏好：默认展开任务队列、默认列表视图，且记忆用户选择。
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState(
     "komabind.sidebarCollapsed",
     false,
   );
-  const [viewMode, setViewMode] = usePersistentState<PageViewMode>(
+  const [viewMode, setViewMode] = usePersistentState<EditorView>(
     "komabind.viewMode",
     "list",
+  );
+  // 列表/网格全量渲染上限（页）：≤ 上限时一次性渲染全部 DOM，超过回退虚拟滚动
+  const [rawRenderLimit, setRawRenderLimit] = usePersistentState<number>(
+    RENDER_LIMIT_KEY,
+    DEFAULT_RENDER_LIMIT,
+  );
+  const renderLimit = sanitizeRenderLimit(rawRenderLimit);
+  const handleRenderLimitChange = useCallback(
+    (limit: number) => setRawRenderLimit(sanitizeRenderLimit(limit)),
+    [setRawRenderLimit],
   );
   // 排序偏好（字段 + 正/倒序），跨启动记忆；首次默认「文件名 · 正序」
   const [rawSort, setRawSort] = usePersistentState<SortState>(
@@ -100,6 +163,19 @@ export default function App() {
     [tasks, activeId],
   );
   const totalPages = useMemo(() => tasks.reduce((n, t) => n + t.pages.length, 0), [tasks]);
+
+  // 导入 / 切换任务后立即在后台预热当前任务的全部缩略图，
+  // 不再等滚动挂载才请求；切走或移除任务时取消尚未开始的预热。
+  const activePages = activeTask?.pages;
+  const activeTaskId = activeTask?.id;
+  useEffect(() => {
+    if (!activeTaskId || !activePages || activePages.length === 0) {
+      cancelPrewarm();
+      return;
+    }
+    prewarmThumbnails(activePages.map((p) => p.path));
+    return () => cancelPrewarm();
+  }, [activeTaskId, activePages]);
 
   const pushToast = useCallback(
     (kind: "ok" | "err", text: string, action?: ToastAction) => {
@@ -147,84 +223,205 @@ export default function App() {
   );
 
   // ---------- 入口：扫描文件夹 ----------
-  const handleScan = useCallback(async () => {
-    const dir = await pickDirectory("选择漫画根目录（每个子目录 = 一本）");
-    if (!dir) return;
-    setBusy(true);
-    try {
-      const scanned = await scanDirectory(dir);
-      if (scanned.length === 0) {
-        pushToast("err", "该目录下没有找到可打包的图片");
-      } else {
+  /** 扫描一个或多个根目录（每个第一层子目录 = 一本），追加任务并选中第一本。 */
+  const scanDirs = useCallback(
+    async (dirs: string[]) => {
+      if (dirs.length === 0) return;
+      setBusy(true);
+      try {
+        const scanned: ComicTask[] = [];
+        let hadError = false;
+        for (const dir of dirs) {
+          try {
+            scanned.push(...(await scanDirectory(dir)));
+          } catch (e) {
+            hadError = true;
+            pushToast("err", String(e));
+          }
+        }
+        if (scanned.length === 0) {
+          if (!hadError) pushToast("err", "该目录下没有找到可打包的图片");
+          return;
+        }
         // 先记录扫描时的原始顺序，再按记住的排序偏好排列
         const prepared = await Promise.all(
           scanned.map(async (t) => ({
             ...t,
+            chapters: [],
             pages: await applyPreferredSort(withOriginalOrder(t.pages)),
           })),
         );
         setTasks((prev) => [...prev, ...prepared]);
         setActiveId(prepared[0].id);
         pushToast("ok", `扫描完成，新增 ${prepared.length} 本`);
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
       }
-    } catch (e) {
-      pushToast("err", String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [pushToast, applyPreferredSort]);
+    },
+    [pushToast, applyPreferredSort],
+  );
+
+  const handleScan = useCallback(async () => {
+    const dir = await pickDirectory("选择漫画根目录（每个子目录 = 一本）");
+    if (!dir) return;
+    await scanDirs([dir]);
+  }, [scanDirs]);
 
   // ---------- 入口：创建任务（选择文件夹 / 图片 → 页数预览 → 命名创建） ----------
   const openCreateTask = useCallback(() => setCreateChooserOpen(true), []);
+
+  /** 收集一个文件夹内全部图片，打开命名弹窗。 */
+  const prepareCreateFromFolder = useCallback(
+    async (dir: string) => {
+      setBusy(true);
+      try {
+        // 只扫描一次：拿到页面与页数后再弹命名窗
+        const pages = await collectPages([dir]);
+        setPendingCreate({
+          pages,
+          sourceDir: dir,
+          pageCount: pages.length,
+          defaultTitle: basename(dir) || "新建任务",
+          nameHint: "文件夹名称",
+          sourceLabel: `文件夹：${dir}`,
+        });
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast],
+  );
 
   const handlePickCreateFolder = useCallback(async () => {
     setCreateChooserOpen(false);
     const dir = await pickDirectory("选择要创建任务的文件夹");
     if (!dir) return;
-    setBusy(true);
-    try {
-      // 只扫描一次：拿到页面与页数后再弹命名窗
-      const pages = await collectPages([dir]);
-      setPendingCreate({
-        pages,
-        sourceDir: dir,
-        pageCount: pages.length,
-        defaultTitle: basename(dir) || "新建任务",
-        nameHint: "文件夹名称",
-        sourceLabel: `文件夹：${dir}`,
-      });
-    } catch (e) {
-      pushToast("err", String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [pushToast]);
+    await prepareCreateFromFolder(dir);
+  }, [prepareCreateFromFolder]);
+
+  /** 收集一组图片，打开命名弹窗（默认名取首张图片名称）。 */
+  const prepareCreateFromImages = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      setBusy(true);
+      try {
+        const pages = await collectPages(paths);
+        const firstName = basename(paths[0] ?? "");
+        setPendingCreate({
+          pages,
+          sourceDir: null,
+          pageCount: pages.length,
+          defaultTitle: fileStem(firstName) || "新建任务",
+          nameHint: paths.length > 1 ? "第一张图片名称" : "图片名称",
+          sourceLabel:
+            paths.length === 1
+              ? `图片：${firstName}`
+              : `已选 ${paths.length} 张图片（首张：${firstName}）`,
+        });
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast],
+  );
 
   const handlePickCreateImages = useCallback(async () => {
     setCreateChooserOpen(false);
     const paths = await pickImportPaths("选择图片（可多选，第一张的名称作为默认任务名）");
-    if (paths.length === 0) return;
-    setBusy(true);
-    try {
-      const pages = await collectPages(paths);
-      const firstName = basename(paths[0] ?? "");
-      setPendingCreate({
-        pages,
-        sourceDir: null,
-        pageCount: pages.length,
-        defaultTitle: fileStem(firstName) || "新建任务",
-        nameHint: paths.length > 1 ? "第一张图片名称" : "图片名称",
-        sourceLabel:
-          paths.length === 1
-            ? `图片：${firstName}`
-            : `已选 ${paths.length} 张图片（首张：${firstName}）`,
+    await prepareCreateFromImages(paths);
+  }, [prepareCreateFromImages]);
+
+  // ---------- 拖拽导入：文件夹 → 扫描文件夹；图片 → 创建任务 ----------
+  /** 处理拖入的路径：目录走扫描，图片走创建任务（命名弹窗），混合拖入两者都处理。 */
+  const dropBusyRef = useRef(false);
+  const handleDropPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      if (dropBusyRef.current || busy || pendingCreate) {
+        pushToast("err", "正在处理中，请稍候再拖入");
+        return;
+      }
+      if (settingsOpen) {
+        pushToast("err", "请先关闭设置窗口再拖入");
+        return;
+      }
+      dropBusyRef.current = true;
+      try {
+        const { dirs, images } = await classifyDropPaths(paths);
+        if (dirs.length === 0 && images.length === 0) {
+          pushToast("err", "仅支持拖入文件夹或图片（jpg / png / webp / gif / bmp）");
+          return;
+        }
+        // 拖入即开始导入：若「创建任务」来源选择弹窗还开着，直接关掉
+        setCreateChooserOpen(false);
+        if (dirs.length > 0) await scanDirs(dirs);
+        if (images.length > 0) await prepareCreateFromImages(images);
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        dropBusyRef.current = false;
+      }
+    },
+    [busy, pendingCreate, settingsOpen, scanDirs, prepareCreateFromImages, pushToast],
+  );
+
+  // 事件监听只绑定一次，用 ref 持有最新的处理函数与拖拽状态
+  const handleDropPathsRef = useRef(handleDropPaths);
+  handleDropPathsRef.current = handleDropPaths;
+  const dragActiveRef = useRef(false);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const { payload } = event;
+        if (payload.type === "enter") {
+          dragActiveRef.current = true;
+          setDragKind("unknown");
+          // 依据拖入内容提示松开后的行为（文件夹 → 扫描；图片 → 创建任务）
+          classifyDropPaths(payload.paths)
+            .then(({ dirs, images }) => {
+              if (!dragActiveRef.current) return;
+              setDragKind(
+                dirs.length > 0 && images.length > 0
+                  ? "mixed"
+                  : dirs.length > 0
+                    ? "folder"
+                    : images.length > 0
+                      ? "images"
+                      : "other",
+              );
+            })
+            .catch(() => {});
+        } else if (payload.type === "leave") {
+          dragActiveRef.current = false;
+          setDragKind(null);
+        } else if (payload.type === "drop") {
+          dragActiveRef.current = false;
+          setDragKind(null);
+          void handleDropPathsRef.current(payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (disposed) void fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // 非 Tauri 环境（如纯浏览器预览）没有拖拽事件，忽略
       });
-    } catch (e) {
-      pushToast("err", String(e));
-    } finally {
-      setBusy(false);
-    }
-  }, [pushToast]);
+    return () => {
+      disposed = true;
+      dragActiveRef.current = false;
+      unlisten?.();
+    };
+  }, []);
 
   const handleConfirmCreate = useCallback(
     async (title: string) => {
@@ -233,7 +430,7 @@ export default function App() {
       try {
         const task = await createTask(title, pendingCreate.pages, pendingCreate.sourceDir);
         const pages = await applyPreferredSort(withOriginalOrder(task.pages));
-        const created = { ...task, pages };
+        const created = { ...task, pages, chapters: [] };
         setTasks((prev) => [...prev, created]);
         setActiveId(created.id);
         setPendingCreate(null);
@@ -278,18 +475,22 @@ export default function App() {
       if (!page) return;
       try {
         const renamed = await renamePage(page.path, newStem);
-        // 同一磁盘文件可能被多个任务引用：同步更新所有引用该路径的任务
+        // 同一磁盘文件可能被多个任务引用：同步更新所有引用该路径的任务（页序、话归属一起改）
         setTasks((prev) =>
-          prev.map((t) =>
-            t.pages.some((p) => p.path === page.path)
-              ? {
-                  ...t,
-                  pages: t.pages.map((p) =>
+          prev.map((t) => {
+            const referenced = t.pages.some((p) => p.path === page.path);
+            const chapters = renamePathInChapters(t.chapters, page.path, renamed.path);
+            if (!referenced && chapters === t.chapters) return t;
+            return {
+              ...t,
+              pages: referenced
+                ? t.pages.map((p) =>
                     p.path === page.path ? { ...renamed, origIndex: p.origIndex } : p,
-                  ),
-                }
-              : t,
-          ),
+                  )
+                : t.pages,
+              chapters,
+            };
+          }),
         );
         pushToast("ok", `已重命名为「${renamed.filename}」`);
       } catch (e) {
@@ -299,15 +500,27 @@ export default function App() {
     [activeTask, pushToast],
   );
 
-  /** 从当前任务移除一页（仅移出打包列表，不动磁盘文件），并提供撤销。 */
+  /** 从当前任务移除一页（仅移出打包列表，不动磁盘文件）：同步移出所在话，提供撤销并恢复话归属。 */
   const handleRemovePage = useCallback(
     (index: number) => {
       if (!activeTask) return;
       const page = activeTask.pages[index];
       if (!page) return;
       const taskId = activeTask.id;
-      updateActive({ pages: activeTask.pages.filter((_, i) => i !== index) });
-      pushToast("ok", `已移除「${page.filename}」`, {
+      const fromChapterIndex = activeTask.chapters.findIndex((c) =>
+        c.paths.includes(page.path),
+      );
+      const fromChapter = fromChapterIndex >= 0 ? activeTask.chapters[fromChapterIndex] : null;
+      const nextPages = activeTask.pages.filter((_, i) => i !== index);
+      const nextChapters = removePathsFromChapters(activeTask.chapters, [page.path]);
+      updateActive({ pages: nextPages, chapters: nextChapters });
+
+      // 若该话因这页被删空而自动移除，提示条里说明
+      const chapterGone =
+        fromChapter !== null && !nextChapters.some((c) => c.id === fromChapter.id);
+      const hint = chapterGone ? `，「${fromChapter.name}」已无页面自动移除` : "";
+
+      pushToast("ok", `已移除「${page.filename}」${hint}`, {
         label: "撤销",
         onClick: () => {
           setTasks((prev) =>
@@ -315,7 +528,29 @@ export default function App() {
               if (t.id !== taskId || t.pages.some((p) => p.path === page.path)) return t;
               const next = [...t.pages];
               next.splice(Math.min(index, next.length), 0, page);
-              return { ...t, pages: next };
+              let chapters = t.chapters;
+              if (fromChapter) {
+                const existing = chapters.find((c) => c.id === fromChapter.id);
+                if (existing) {
+                  if (!existing.paths.includes(page.path)) {
+                    chapters = chapters.map((c) =>
+                      c.id === fromChapter.id
+                        ? { ...c, paths: [...c.paths, page.path] }
+                        : c,
+                    );
+                  }
+                } else {
+                  // 话因删空被移除过：按原位置恢复，仅包含这一页
+                  const restored: Chapter = {
+                    id: fromChapter.id,
+                    name: fromChapter.name,
+                    paths: [page.path],
+                  };
+                  const at = Math.min(Math.max(0, fromChapterIndex), chapters.length);
+                  chapters = [...chapters.slice(0, at), restored, ...chapters.slice(at)];
+                }
+              }
+              return { ...t, pages: next, chapters };
             }),
           );
         },
@@ -439,21 +674,228 @@ export default function App() {
     }
   }, [activeTask, options, pushToast]);
 
-  const handlePackAll = useCallback(async () => {
+  /** 批量打包：已分话的任务按话拆分（可选附带未分组另存），未分话任务整本输出。 */
+  const runPackAll = useCallback(
+    async (includeUnassigned: boolean) => {
+      const valid = tasks.filter((t) => t.pages.length > 0);
+      if (valid.length === 0) return;
+      const plans = valid.map((t) => planTaskExport(t, includeUnassigned));
+      const drafts = plans.flatMap((p) => p.drafts);
+      if (drafts.length === 0) return;
+      const chapteredCount = plans.filter((p) => !p.whole).length;
+      const unassignedTotal = plans.reduce((n, p) => n + p.unassignedPages, 0);
+      const dir = await pickDirectory("选择批量输出目录");
+      if (!dir) return;
+      setBusy(true);
+      try {
+        const rs = await packBatch(drafts, options, dir);
+        if (chapteredCount > 0) {
+          const tail = includeUnassigned && unassignedTotal > 0
+            ? "（已分话任务按话拆分，未分组页已另存）"
+            : unassignedTotal > 0
+              ? `（已分话任务按话拆分，${unassignedTotal} 页未分组未导出）`
+              : "（已分话任务按话拆分）";
+          pushToast("ok", `批量导出完成，共 ${rs.length} 个 CBZ${tail} → ${dir}`);
+        } else {
+          pushToast("ok", `批量导出完成，共 ${rs.length} 本 → ${dir}`);
+        }
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [tasks, options, pushToast],
+  );
+
+  const handlePackAll = useCallback(() => {
     const valid = tasks.filter((t) => t.pages.length > 0);
     if (valid.length === 0) return;
-    const dir = await pickDirectory("选择批量输出目录");
-    if (!dir) return;
-    setBusy(true);
-    try {
-      const rs = await packBatch(valid, options, dir);
-      pushToast("ok", `批量导出完成，共 ${rs.length} 本 → ${dir}`);
-    } catch (e) {
-      pushToast("err", String(e));
-    } finally {
-      setBusy(false);
+    const needsConfirm = valid.some(
+      (t) => t.chapters.length > 0 && planTaskExport(t, false).unassignedPages > 0,
+    );
+    if (needsConfirm) {
+      setExportDialog({ kind: "batch" });
+      return;
     }
-  }, [tasks, options, pushToast]);
+    void runPackAll(false);
+  }, [tasks, runPackAll]);
+
+  // ---------- 分话打包 ----------
+  /** 导出单个话：构造虚拟任务（Title 与文件名 = 书名-话名），弹出保存对话框后打包。 */
+  const exportChapterTask = useCallback(
+    async (task: ComicTask, chapter: Chapter) => {
+      const sub = buildChapterTask(task, chapter);
+      if (!sub) {
+        pushToast("err", `「${chapter.name}」没有页面，无法导出`);
+        return;
+      }
+      const out = await pickSavePath(`${chapterFileStem(task.title, chapter.name)}.cbz`);
+      if (!out) return;
+      setBusy(true);
+      try {
+        const r = await packCbz(sub, options, out);
+        pushToast("ok", `已导出「${chapter.name}」：${r.outputPath}`);
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [options, pushToast],
+  );
+
+  /** 创建一话（由选中页组成）：从原话移出选中页、清理被移空的话，可选立即导出。 */
+  const handleCreateChapter = useCallback(
+    async (name: string, paths: string[], exportNow: boolean) => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const chapterName = name.trim() || defaultChapterName(task.chapters);
+      const chapter: Chapter = { id: newChapterId(), name: chapterName, paths };
+      const nextChapters = addChapter(task.chapters, chapter, task.pages);
+      const nextTask: ComicTask = { ...task, chapters: nextChapters };
+      // 被移空而自动删除的原话
+      const removedNames = task.chapters
+        .filter((c) => !nextChapters.some((n) => n.id === c.id))
+        .map((c) => c.name);
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
+      const saved = nextChapters.find((c) => c.id === chapter.id) ?? chapter;
+      let msg = `已创建「${chapterName}」（${saved.paths.length} 页）`;
+      if (removedNames.length > 0) {
+        msg += `，原「${removedNames.join("」「")}」已无页面自动移除`;
+      }
+      pushToast("ok", msg, { label: "查看分话", onClick: () => setViewMode("chapters") });
+      if (exportNow) await exportChapterTask(nextTask, saved);
+    },
+    [activeTask, exportChapterTask, pushToast],
+  );
+
+  const handleRenameChapter = useCallback(
+    (id: string, name: string) => {
+      if (!activeTask) return;
+      const trimmed = name.trim();
+      const chapter = activeTask.chapters.find((c) => c.id === id);
+      if (!chapter || !trimmed || chapter.name === trimmed) return;
+      updateActive({ chapters: renameChapter(activeTask.chapters, id, trimmed) });
+      pushToast("ok", `已重命名为「${trimmed}」`);
+    },
+    [activeTask, updateActive, pushToast],
+  );
+
+  /** 删除一话（页面保留为未分组），提示条支持撤销（按原位置恢复，仅恢复仍在页序中的页）。 */
+  const handleRemoveChapter = useCallback(
+    (id: string) => {
+      if (!activeTask) return;
+      const chapter = activeTask.chapters.find((c) => c.id === id);
+      if (!chapter) return;
+      const taskId = activeTask.id;
+      const chapterIndex = activeTask.chapters.findIndex((c) => c.id === id);
+      updateActive({ chapters: removeChapterFromList(activeTask.chapters, id) });
+      pushToast("ok", `已删除「${chapter.name}」，${chapter.paths.length} 页已变为未分组`, {
+        label: "撤销",
+        onClick: () => {
+          setTasks((prev) =>
+            prev.map((t) => {
+              if (t.id !== taskId || t.chapters.some((c) => c.id === id)) return t;
+              const alive = new Set(t.pages.map((p) => p.path));
+              const paths = chapter.paths.filter((p) => alive.has(p));
+              if (paths.length === 0) return t;
+              const next = [...t.chapters];
+              next.splice(Math.min(chapterIndex, next.length), 0, { ...chapter, paths });
+              return { ...t, chapters: next };
+            }),
+          );
+        },
+      });
+    },
+    [activeTask, updateActive, pushToast],
+  );
+
+  const handleExportChapter = useCallback(
+    async (id: string) => {
+      if (!activeTask) return;
+      const chapter = activeTask.chapters.find((c) => c.id === id);
+      if (!chapter) return;
+      await exportChapterTask(activeTask, chapter);
+    },
+    [activeTask, exportChapterTask],
+  );
+
+  /** 按话导出全部（可选把未分组页另存为「书名-未分组.cbz」）。 */
+  const exportAllChapters = useCallback(
+    async (task: ComicTask, includeUnassigned: boolean) => {
+      const plan = planTaskExport(task, includeUnassigned);
+      if (plan.chapterCount === 0) {
+        pushToast("err", "还没有可分话导出的页面，请先选择页面打包为 1 话");
+        return;
+      }
+      const dir = await pickDirectory("选择分话输出目录");
+      if (!dir) return;
+      setBusy(true);
+      try {
+        const rs = await packBatch(plan.drafts, options, dir);
+        let msg: string;
+        if (includeUnassigned && plan.unassignedPages > 0) {
+          msg = `已导出 ${plan.chapterCount} 话 + 未分组（${plan.unassignedPages} 页），共 ${rs.length} 个 CBZ → ${dir}`;
+        } else if (plan.unassignedPages > 0) {
+          msg = `已导出 ${plan.chapterCount} 话 → ${dir}（另有 ${plan.unassignedPages} 页未分话，未导出）`;
+        } else {
+          msg = `已导出 ${plan.chapterCount} 话 → ${dir}`;
+        }
+        pushToast("ok", msg);
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [options, pushToast],
+  );
+
+  /** 统一入口：当前任务按话导出；有未分组页时先弹确认，避免静默漏页。 */
+  const handleRequestExportAllChapters = useCallback(() => {
+    if (!activeTask) return;
+    if (activeTask.chapters.length === 0) {
+      pushToast("err", "还没有可分话导出的页面，请先选择页面打包为 1 话");
+      return;
+    }
+    const plan = planTaskExport(activeTask, false);
+    if (plan.chapterCount === 0) {
+      pushToast("err", "还没有可分话导出的页面，请先选择页面打包为 1 话");
+      return;
+    }
+    if (plan.unassignedPages > 0) {
+      setExportDialog({ kind: "current" });
+      return;
+    }
+    void exportAllChapters(activeTask, false);
+  }, [activeTask, exportAllChapters, pushToast]);
+
+  /** 底部主按钮：未分话整本打包；已分话按话导出。 */
+  const handleFooterPrimary = useCallback(() => {
+    if (!activeTask || activeTask.pages.length === 0) return;
+    if (activeTask.chapters.length === 0) {
+      void handlePackCurrent();
+      return;
+    }
+    handleRequestExportAllChapters();
+  }, [activeTask, handlePackCurrent, handleRequestExportAllChapters]);
+
+  // 弹窗展示用的实时统计
+  const currentExportPlan =
+    exportDialog?.kind === "current" && activeTask && activeTask.chapters.length > 0
+      ? planTaskExport(activeTask, false)
+      : null;
+  const batchExportInfo = useMemo(() => {
+    if (exportDialog?.kind !== "batch") return null;
+    const valid = tasks.filter((t) => t.pages.length > 0);
+    const chaptered = valid.filter((t) => t.chapters.length > 0);
+    const unassigned = chaptered.reduce(
+      (n, t) => n + planTaskExport(t, false).unassignedPages,
+      0,
+    );
+    return { chapteredCount: chaptered.length, unassigned };
+  }, [exportDialog, tasks]);
 
   const openExternal = useCallback(
     (url: string) => {
@@ -464,6 +906,7 @@ export default function App() {
 
   return (
     <div className="app">
+      <TitleBar />
       <div className="app-body">
         <Sidebar
           tasks={tasks}
@@ -484,6 +927,7 @@ export default function App() {
               task={activeTask}
               options={options}
               viewMode={viewMode}
+              renderLimit={renderLimit}
               busy={busy}
               sortState={sortState}
               onViewModeChange={setViewMode}
@@ -495,6 +939,12 @@ export default function App() {
               onRemovePage={handleRemovePage}
               onRenamePage={handleRenamePage}
               onOptionsChange={updateOptions}
+              onCreateChapter={handleCreateChapter}
+              onRenameChapter={handleRenameChapter}
+              onRemoveChapter={handleRemoveChapter}
+              onExportChapter={handleExportChapter}
+              onExportAllChapters={handleRequestExportAllChapters}
+              onToast={pushToast}
             />
           ) : (
             <EmptyState onScan={handleScan} onCreateTask={openCreateTask} />
@@ -523,19 +973,42 @@ export default function App() {
         >
           {busy ? "处理中…" : "批量打包全部"}
         </button>
-        <button
-          className="btn btn-primary"
-          onClick={handlePackCurrent}
-          disabled={busy || !activeTask || activeTask.pages.length === 0}
-        >
-          {busy ? "处理中…" : "打包当前为 CBZ"}
-        </button>
+        {activeTask && activeTask.chapters.length > 0 ? (
+          <>
+            <button
+              className="btn btn-ghost"
+              onClick={handlePackCurrent}
+              disabled={busy || activeTask.pages.length === 0}
+              title="忽略分话，把当前任务的全部页面整本打包为一个 CBZ"
+            >
+              {busy ? "处理中…" : "整本打包"}
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={handleFooterPrimary}
+              disabled={busy || activeTask.pages.length === 0}
+              title="按话分别导出为 CBZ（如有未分组页会先确认）"
+            >
+              {busy ? "处理中…" : `导出全部话（${activeTask.chapters.length} 话）`}
+            </button>
+          </>
+        ) : (
+          <button
+            className="btn btn-primary"
+            onClick={handleFooterPrimary}
+            disabled={busy || !activeTask || activeTask.pages.length === 0}
+          >
+            {busy ? "处理中…" : "打包当前为 CBZ"}
+          </button>
+        )}
       </footer>
 
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         appearance={appearance}
+        renderLimit={renderLimit}
+        onRenderLimitChange={handleRenderLimitChange}
         onOpenReleases={() => openExternal(GITHUB_RELEASES)}
         onOpenUrl={(url) => openExternal(url)}
         onOpenRepo={() => openExternal(GITHUB_REPO)}
@@ -547,6 +1020,39 @@ export default function App() {
         onPickFolder={handlePickCreateFolder}
         onPickImages={handlePickCreateImages}
       />
+
+      {exportDialog?.kind === "current" && activeTask && currentExportPlan && (
+        <ExportChapterDialog
+          title="导出全部话"
+          message={`「${activeTask.title}」已分 ${currentExportPlan.chapterCount} 话，另有 ${currentExportPlan.unassignedPages} 页未分组，按话导出时不会包含在这些话中。`}
+          hint={`每话输出为「书名-话名.cbz」；也可将未分组页另存为「${sanitizeFilename(activeTask.title)}-未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。`}
+          onlyLabel="仅导出分话"
+          includeLabel="未分组另存"
+          busy={busy}
+          onCancel={() => setExportDialog(null)}
+          onConfirm={(include) => {
+            const task = activeTask;
+            setExportDialog(null);
+            void exportAllChapters(task, include);
+          }}
+        />
+      )}
+
+      {exportDialog?.kind === "batch" && batchExportInfo && (
+        <ExportChapterDialog
+          title="批量打包全部"
+          message={`其中 ${batchExportInfo.chapteredCount} 本已分话的任务共有 ${batchExportInfo.unassigned} 页未分组，按话导出时不会包含；未分话的任务仍整本输出。`}
+          hint="已分话任务每话输出「书名-话名.cbz」；选择另存后，每本含未分组页的书会额外输出「书名-未分组.cbz」。"
+          onlyLabel="忽略未分组页"
+          includeLabel="未分组页一并另存"
+          busy={busy}
+          onCancel={() => setExportDialog(null)}
+          onConfirm={(include) => {
+            setExportDialog(null);
+            void runPackAll(include);
+          }}
+        />
+      )}
 
       {pendingCreate && (
         <TaskNameDialog
@@ -577,6 +1083,22 @@ export default function App() {
           </div>
         ))}
       </div>
+
+      {dragKind && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-frame">
+            <span className="drop-icon">
+              {dragKind === "images" || dragKind === "other" ? (
+                <ImageIcon size={30} />
+              ) : (
+                <ScanIcon size={30} />
+              )}
+            </span>
+            <span className="drop-title">{DROP_HINTS[dragKind].title}</span>
+            <span className="drop-desc">{DROP_HINTS[dragKind].desc}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

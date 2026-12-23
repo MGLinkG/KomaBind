@@ -82,8 +82,7 @@ fn page_from_path(path: &Path) -> PageImage {
 /// 按文件名自然排序（2 在 10 前）。文件名相同再比完整路径，保证稳定。
 pub fn natural_sort(pages: &mut [PageImage]) {
     pages.sort_by(|a, b| {
-        natord::compare(&a.filename, &b.filename)
-            .then_with(|| natord::compare(&a.path, &b.path))
+        natord::compare(&a.filename, &b.filename).then_with(|| natord::compare(&a.path, &b.path))
     });
 }
 
@@ -97,7 +96,10 @@ pub fn scan_root(root: &Path) -> Result<Vec<ComicTask>, String> {
 
     // 第一层子目录，各自成为一本。
     let mut subdirs: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())?.filter_map(Result::ok) {
+    for entry in fs::read_dir(root)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+    {
         let p = entry.path();
         if p.is_dir() {
             // 跳过隐藏目录。
@@ -230,7 +232,11 @@ pub fn sort_pages(
             "size" => a.3.cmp(&b.3),
             _ => std::cmp::Ordering::Equal,
         };
-        let primary = if descending { primary.reverse() } else { primary };
+        let primary = if descending {
+            primary.reverse()
+        } else {
+            primary
+        };
         primary
             .then_with(|| natord::compare(&a.0.filename, &b.0.filename))
             .then_with(|| natord::compare(&a.0.path, &b.0.path))
@@ -266,7 +272,10 @@ pub fn rename_page(path: &Path, new_stem: &str) -> Result<PageImage, String> {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_string();
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default();
     let new_filename = if ext.is_empty() {
         stem.to_string()
     } else {
@@ -277,7 +286,9 @@ pub fn rename_page(path: &Path, new_stem: &str) -> Result<PageImage, String> {
         return Ok(page_from_path(path));
     }
 
-    let parent = path.parent().ok_or_else(|| "无法获取文件所在目录".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "无法获取文件所在目录".to_string())?;
     let new_path = parent.join(&new_filename);
     if new_path.exists() {
         // 允许仅大小写变化的重命名（macOS/Windows 大小写不敏感文件系统）
@@ -338,9 +349,18 @@ mod tests {
     #[test]
     fn natural_order() {
         let mut pages = vec![
-            PageImage { path: "10".into(), filename: "10.jpg".into() },
-            PageImage { path: "2".into(), filename: "2.jpg".into() },
-            PageImage { path: "1".into(), filename: "1.jpg".into() },
+            PageImage {
+                path: "10".into(),
+                filename: "10.jpg".into(),
+            },
+            PageImage {
+                path: "2".into(),
+                filename: "2.jpg".into(),
+            },
+            PageImage {
+                path: "1".into(),
+                filename: "1.jpg".into(),
+            },
         ];
         natural_sort(&mut pages);
         let names: Vec<_> = pages.iter().map(|p| p.filename.clone()).collect();
@@ -358,7 +378,12 @@ mod tests {
         fs::write(base.join("sub/page1.png"), b"x").unwrap();
 
         // 同时传图片文件和文件夹（目录递归），过滤非图片，自然排序。
-        let pages = collect_pages(&[base.join("page2.jpg"), base.join("sub"), base.join("note.txt")]).unwrap();
+        let pages = collect_pages(&[
+            base.join("page2.jpg"),
+            base.join("sub"),
+            base.join("note.txt"),
+        ])
+        .unwrap();
         let names: Vec<_> = pages.iter().map(|p| p.filename.clone()).collect();
         assert_eq!(names, vec!["page1.png", "page2.jpg"]);
 
@@ -443,8 +468,14 @@ mod tests {
             vec!["page10.jpg", "page1.jpg", "page2.jpg"]
         );
         // 时间字段可用（不校验具体顺序）
-        assert_eq!(sort_pages(pages.clone(), "modified", true).unwrap().len(), 3);
-        assert_eq!(sort_pages(pages.clone(), "created", false).unwrap().len(), 3);
+        assert_eq!(
+            sort_pages(pages.clone(), "modified", true).unwrap().len(),
+            3
+        );
+        assert_eq!(
+            sort_pages(pages.clone(), "created", false).unwrap().len(),
+            3
+        );
         // 不支持的字段拒绝
         assert!(sort_pages(pages, "unknown", false).is_err());
 
@@ -466,7 +497,10 @@ mod tests {
         assert!(task.id.starts_with("task-"));
 
         // 空任务名回退为「未命名」
-        assert_eq!(create_task("   ", pages.clone(), None).unwrap().title, "未命名");
+        assert_eq!(
+            create_task("   ", pages.clone(), None).unwrap().title,
+            "未命名"
+        );
 
         // 无页面拒绝创建
         assert!(create_task("x", vec![], None).is_err());

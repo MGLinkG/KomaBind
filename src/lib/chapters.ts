@@ -1,0 +1,320 @@
+import { sanitizeFilename } from "./filename";
+import type { Chapter, ComicTask, PageImage } from "@/types";
+
+/** 话徽标可选颜色档数（与 tokens.css 的 --ch-0..--ch-5 对应）。 */
+export const CHAPTER_COLORS = 6;
+
+const CN_DIGITS = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+/** 数字转中文数字（1–99；0 或大于 99 时退化为阿拉伯数字）。 */
+export function toChineseNumber(n: number): string {
+  if (!Number.isInteger(n) || n <= 0 || n > 99) return String(n);
+  if (n < 10) return CN_DIGITS[n];
+  if (n < 20) return n === 10 ? "十" : `十${CN_DIGITS[n - 10]}`;
+  const tens = Math.floor(n / 10);
+  const ones = n % 10;
+  return `${CN_DIGITS[tens]}十${ones ? CN_DIGITS[ones] : ""}`;
+}
+
+const CN_VALUE: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+/** 解析中文或阿拉伯数字（1–99）；无法识别返回 null。 */
+export function parseChapterNumber(raw: string): number | null {
+  const s = raw.trim();
+  if (/^\d{1,2}$/.test(s)) {
+    const n = Number(s);
+    return n > 0 ? n : null;
+  }
+  if (!s) return null;
+  if (s.includes("十")) {
+    const [a, b] = s.split("十");
+    const tens = a === "" ? 1 : CN_VALUE[a];
+    const ones = b === "" ? 0 : CN_VALUE[b];
+    if (tens === undefined || ones === undefined) return null;
+    const n = tens * 10 + ones;
+    return n > 0 && n <= 99 ? n : null;
+  }
+  if (s.length === 1) {
+    const n = CN_VALUE[s];
+    return n !== undefined && n > 0 ? n : null;
+  }
+  return null;
+}
+
+/** 从话名「第 X 话」中解析序号；不符合格式返回 null。 */
+export function chapterNumberFromName(name: string): number | null {
+  const m = name.trim().match(/^第\s*(.+?)\s*话$/);
+  if (!m) return null;
+  return parseChapterNumber(m[1]);
+}
+
+/** 默认话名：取已有「第 X 话」最大序号 + 1，格式为中文数字（第一话、第二话…）。 */
+export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
+  let max = 0;
+  for (const c of chapters) {
+    const n = chapterNumberFromName(c.name);
+    if (n !== null && n > max) max = n;
+  }
+  const next = Math.max(max, chapters.length) + 1;
+  return `第${toChineseNumber(next)}话`;
+}
+
+/** 生成话的唯一 id。 */
+export function newChapterId(): string {
+  return `ch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** 按整本页序过滤出属于该话的页面（话内顺序 = 整本页序）。 */
+export function pagesOfChapter(
+  pages: PageImage[],
+  chapter: Pick<Chapter, "paths">,
+): PageImage[] {
+  const set = new Set(chapter.paths);
+  return pages.filter((p) => set.has(p.path));
+}
+
+/** 不属于任何话的页面（保持整本页序）。 */
+export function unassignedPages(pages: PageImage[], chapters: Chapter[]): PageImage[] {
+  const assigned = new Set<string>();
+  for (const c of chapters) {
+    for (const p of c.paths) assigned.add(p);
+  }
+  return pages.filter((p) => !assigned.has(p.path));
+}
+
+/** 话内页在整本页序中的下标（升序）。 */
+export function chapterPageIndexes(
+  pages: PageImage[],
+  chapter: Pick<Chapter, "paths">,
+): number[] {
+  const set = new Set(chapter.paths);
+  const indexes: number[] = [];
+  pages.forEach((p, i) => {
+    if (set.has(p.path)) indexes.push(i);
+  });
+  return indexes;
+}
+
+/** 页码范围说明：连续多页 → 第 X–Y 页；单页 → 第 X 页；不连续 → 共 N 页（不连续）。 */
+export function chapterRangeLabel(
+  pages: PageImage[],
+  chapter: Pick<Chapter, "paths">,
+): string {
+  const idx = chapterPageIndexes(pages, chapter);
+  if (idx.length === 0) return "0 页";
+  if (idx.length === 1) return `第 ${idx[0] + 1} 页`;
+  const first = idx[0];
+  const last = idx[idx.length - 1];
+  if (last - first + 1 === idx.length) return `第 ${first + 1}–${last + 1} 页`;
+  return `共 ${idx.length} 页（不连续）`;
+}
+
+/**
+ * 新增一话：被选页从其他话中移出（同一页只能属于一个话），被移空的话自动删除。
+ * 新话的 paths 自动去重并规范为整本页序（如提供 pages）。
+ */
+export function addChapter(
+  chapters: Chapter[],
+  chapter: Chapter,
+  pages?: PageImage[],
+): Chapter[] {
+  const normalizedPaths = pages
+    ? pages.filter((p) => chapter.paths.includes(p.path)).map((p) => p.path)
+    : Array.from(new Set(chapter.paths));
+  const moving = new Set(normalizedPaths);
+  const cleaned = chapters
+    .filter((c) => c.id !== chapter.id)
+    .map((c) =>
+      c.paths.some((p) => moving.has(p))
+        ? { ...c, paths: c.paths.filter((p) => !moving.has(p)) }
+        : c,
+    )
+    .filter((c) => c.paths.length > 0);
+  return [...cleaned, { ...chapter, name: chapter.name.trim(), paths: normalizedPaths }];
+}
+
+export function renameChapter(chapters: Chapter[], id: string, name: string): Chapter[] {
+  const next = name.trim();
+  if (!next) return chapters;
+  return chapters.map((c) => (c.id === id ? { ...c, name: next } : c));
+}
+
+export function removeChapter(chapters: Chapter[], id: string): Chapter[] {
+  return chapters.filter((c) => c.id !== id);
+}
+
+/** 从所有话中移除指定页面路径，并清掉被移空的话（用于删除页）。 */
+export function removePathsFromChapters(chapters: Chapter[], paths: string[]): Chapter[] {
+  if (paths.length === 0) return chapters;
+  const removed = new Set(paths);
+  let changed = false;
+  const next: Chapter[] = [];
+  for (const c of chapters) {
+    const kept = c.paths.filter((p) => !removed.has(p));
+    if (kept.length !== c.paths.length) changed = true;
+    if (kept.length > 0) next.push(kept.length === c.paths.length ? c : { ...c, paths: kept });
+  }
+  return changed ? next : chapters;
+}
+
+/** 重命名页面文件后，同步替换所有话中记录的旧路径。 */
+export function renamePathInChapters(
+  chapters: Chapter[],
+  oldPath: string,
+  newPath: string,
+): Chapter[] {
+  if (oldPath === newPath) return chapters;
+  let changed = false;
+  const next = chapters.map((c) => {
+    if (!c.paths.includes(oldPath)) return c;
+    changed = true;
+    return { ...c, paths: c.paths.map((p) => (p === oldPath ? newPath : p)) };
+  });
+  return changed ? next : chapters;
+}
+
+/** 话的颜色档位（按话在列表中的次序循环）。 */
+export function chapterColorIndex(chapters: Chapter[], id: string): number {
+  const i = chapters.findIndex((c) => c.id === id);
+  return i < 0 ? 0 : i % CHAPTER_COLORS;
+}
+
+/** 分话导出的文件主干：`书名-话名`（非法字符清洗后）。 */
+export function chapterFileStem(bookTitle: string, chapterName: string): string {
+  return sanitizeFilename(`${bookTitle}-${chapterName}`);
+}
+
+/**
+ * 为某一话构造导出用的虚拟任务：
+ * - title = `书名-话名`（同时作为文件名与 ComicInfo 的 Title）
+ * - pages = 该话页面（按整本页序）
+ * - 空话返回 null（不导出）
+ * 其余元数据（作者/系列/卷号/阅读方向）沿用原任务。
+ */
+export function buildChapterTask(task: ComicTask, chapter: Chapter): ComicTask | null {
+  const pages = pagesOfChapter(task.pages, chapter);
+  if (pages.length === 0) return null;
+  return {
+    ...task,
+    id: `${task.id}::${chapter.id}`,
+    title: `${task.title}-${chapter.name}`,
+    pages,
+    chapters: [],
+  };
+}
+
+/** 未分组页另存导出的文件名主干：`书名-未分组`。 */
+export function unassignedFileStem(bookTitle: string): string {
+  return sanitizeFilename(`${bookTitle}-未分组`);
+}
+
+/**
+ * 为未分组页构造导出用的虚拟任务（title = `书名-未分组`）；
+ * 没有未分组页时返回 null。
+ */
+export function buildUnassignedTask(task: ComicTask): ComicTask | null {
+  const pages = unassignedPages(task.pages, task.chapters);
+  if (pages.length === 0) return null;
+  return {
+    ...task,
+    id: `${task.id}::unassigned`,
+    title: `${task.title}-未分组`,
+    pages,
+    chapters: [],
+  };
+}
+
+/** 导出规划：每本任务是整本导出，还是按话拆分（可选附带未分组页）。 */
+export interface TaskExportPlan {
+  /** 没有分话，整本输出 */
+  whole: boolean;
+  /** 实际交给打包的虚拟任务（已分话时每话一个，可选附未分组任务） */
+  drafts: ComicTask[];
+  /** 有效话数（有页面的分话） */
+  chapterCount: number;
+  /** 未分组页数（无论是否包含在 drafts 中，均为此实际数量） */
+  unassignedPages: number;
+}
+
+/**
+ * 规划单本任务的导出：
+ * - 未分话：整本一个任务；
+ * - 已分话：每话一个任务；includeUnassigned 为 true 且存在未分组页时，
+ *   追加一个「书名-未分组」任务。
+ */
+export function planTaskExport(
+  task: ComicTask,
+  includeUnassigned: boolean,
+): TaskExportPlan {
+  const unassigned = unassignedPages(task.pages, task.chapters);
+  if (task.chapters.length === 0) {
+    return {
+      whole: true,
+      drafts: [task],
+      chapterCount: 0,
+      unassignedPages: 0,
+    };
+  }
+  const chapterTasks = task.chapters
+    .map((c) => buildChapterTask(task, c))
+    .filter((t): t is ComicTask => t !== null);
+  if (chapterTasks.length === 0) {
+    // 分话均为空（异常数据）时回退整本，避免导出空列表
+    return {
+      whole: true,
+      drafts: [task],
+      chapterCount: 0,
+      unassignedPages: 0,
+    };
+  }
+  const drafts = [...chapterTasks];
+  if (includeUnassigned && unassigned.length > 0) {
+    const extra = buildUnassignedTask(task);
+    if (extra) drafts.push(extra);
+  }
+  return {
+    whole: false,
+    drafts,
+    chapterCount: chapterTasks.length,
+    unassignedPages: unassigned.length,
+  };
+}
+
+/** 选中页对已有分话的影响（用于创建话弹窗提示）。 */
+export interface ChapterSelectionImpact {
+  /** 原话名称 */
+  name: string;
+  /** 从该话移入新话的页数 */
+  moved: number;
+  /** 移出后原话是否会被清空 */
+  emptied: boolean;
+}
+
+/** 计算当前选中的页面会从哪些已有话移出，以及是否会把原话移空。 */
+export function selectionChapterImpact(
+  chapters: Chapter[],
+  selectedPaths: Iterable<string>,
+): ChapterSelectionImpact[] {
+  const selected = new Set(selectedPaths);
+  if (selected.size === 0) return [];
+  const impacts: ChapterSelectionImpact[] = [];
+  for (const c of chapters) {
+    const moved = c.paths.filter((p) => selected.has(p)).length;
+    if (moved === 0) continue;
+    impacts.push({ name: c.name, moved, emptied: moved === c.paths.length });
+  }
+  return impacts;
+}

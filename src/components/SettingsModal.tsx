@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { clearThumbCache, thumbCacheStats, type ThumbCacheStats } from "@/lib/api";
 import { ACCENTS, type AppearanceState, type ThemeMode } from "@/lib/appearance";
+import { invalidateThumbnails } from "@/lib/thumbnails";
+import { RENDER_LIMIT_OPTIONS } from "@/lib/renderLimit";
 import { checkLatestRelease, type ReleaseInfo } from "@/lib/updates";
-import { GearIcon, InfoIcon, PaletteIcon, RefreshIcon } from "./Icons";
+import {
+  CacheIcon,
+  GearIcon,
+  InfoIcon,
+  LayersIcon,
+  PaletteIcon,
+  RefreshIcon,
+} from "./Icons";
+import Switch from "./Switch";
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   appearance: AppearanceState;
+  /** 全量渲染上限（页，0 = 不限） */
+  renderLimit: number;
+  onRenderLimitChange: (limit: number) => void;
   /** 打开 GitHub Releases 网页（备用入口）。 */
   onOpenReleases: () => void;
   /** 在系统浏览器打开指定 URL（用于下载新版）。 */
@@ -23,19 +37,41 @@ type UpdateState =
   | { status: "available"; release: ReleaseInfo }
   | { status: "error"; message: string };
 
-type SettingsPage = "appearance" | "about" | "update";
+type SettingsPage = "appearance" | "performance" | "cache" | "about" | "update";
 
 const NAV_ITEMS: { id: SettingsPage; label: string; Icon: typeof PaletteIcon }[] = [
   { id: "appearance", label: "外观", Icon: PaletteIcon },
+  { id: "performance", label: "性能", Icon: LayersIcon },
+  { id: "cache", label: "缓存", Icon: CacheIcon },
   { id: "about", label: "关于", Icon: InfoIcon },
   { id: "update", label: "更新", Icon: RefreshIcon },
 ];
 
 const PAGE_TITLE: Record<SettingsPage, string> = {
   appearance: "外观",
+  performance: "性能",
+  cache: "缓存",
   about: "关于 KomaBind",
   update: "更新",
 };
+
+/** 字节数 → 人类可读文案（1.2 MB / 356 KB）。 */
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+type CacheState =
+  | { status: "loading" }
+  | { status: "ready"; stats: ThumbCacheStats }
+  | { status: "error"; message: string };
 
 const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
   { value: "light", label: "浅色" },
@@ -77,13 +113,20 @@ export default function SettingsModal({
   open,
   onClose,
   appearance,
+  renderLimit,
+  onRenderLimitChange,
   onOpenReleases,
   onOpenUrl,
   onOpenRepo,
 }: SettingsModalProps) {
   const [page, setPage] = useState<SettingsPage>("appearance");
-  const [version, setVersion] = useState("0.1.0");
+  const [version, setVersion] = useState("0.1.1");
   const [updateState, setUpdateState] = useState<UpdateState>({ status: "idle" });
+  const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheNote, setCacheNote] = useState<{ kind: "ok" | "err"; text: string } | null>(
+    null,
+  );
   const closeRef = useRef<HTMLButtonElement>(null);
   // 用 ref 持有 onClose，避免父组件重渲染导致的 effect 重跑把页面重置回「外观」
   const onCloseRef = useRef(onClose);
@@ -124,10 +167,45 @@ export default function SettingsModal({
     }
   }, [version]);
 
+  const loadCacheStats = useCallback(async () => {
+    setCacheState({ status: "loading" });
+    try {
+      const stats = await thumbCacheStats();
+      setCacheState({ status: "ready", stats });
+    } catch (e) {
+      setCacheState({ status: "error", message: String(e) });
+    }
+  }, []);
+
+  // 进入「缓存」页时读取占用与文件数；离开或重新打开时清空上次提示
+  useEffect(() => {
+    if (!open || page !== "cache") return;
+    setCacheNote(null);
+    void loadCacheStats();
+  }, [open, page, loadCacheStats]);
+
+  const handleClearCache = useCallback(async () => {
+    if (clearingCache) return;
+    setClearingCache(true);
+    setCacheNote(null);
+    try {
+      const freed = await clearThumbCache();
+      // 通知仍挂载的缩略图重新请求，避免继续指向已删除的缓存文件
+      invalidateThumbnails();
+      setCacheNote({ kind: "ok", text: `已清理 ${formatBytes(freed)}` });
+      await loadCacheStats();
+    } catch (e) {
+      setCacheNote({ kind: "err", text: `清理失败：${String(e)}` });
+    } finally {
+      setClearingCache(false);
+    }
+  }, [clearingCache, loadCacheStats]);
+
   if (!open) return null;
 
   const accentLabel =
     ACCENTS.find((a) => a.id === appearance.accent)?.label ?? ACCENTS[0].label;
+  const isDark = appearance.resolved === "dark";
 
   return (
     <div
@@ -208,6 +286,19 @@ export default function SettingsModal({
                         </button>
                       );
                     })}
+                  </div>
+                  <div className="pref-card pure-black-card">
+                    <Switch
+                      checked={appearance.pureBlack}
+                      onChange={appearance.setPureBlack}
+                      disabled={!isDark}
+                      title="纯黑深色"
+                      desc={
+                        isDark
+                          ? "背景纯黑、去掉蓝紫光晕，适合 OLED 屏幕；强调色保持不变。"
+                          : "仅在实际为深色主题时生效；当前为浅色，切换到深色或系统深色后自动启用。"
+                      }
+                    />
                   </div>
                 </section>
 
@@ -294,9 +385,140 @@ export default function SettingsModal({
                   <button className="btn btn-ghost btn-sm" onClick={appearance.reset}>
                     恢复默认外观
                   </button>
-                  <span className="pref-reset-hint">系统颜色 · 蓝紫 · 标准密度 · 标准动效</span>
+                  <span className="pref-reset-hint">
+                    系统颜色 · 蓝紫 · 标准密度 · 标准动效 · 纯黑关闭
+                  </span>
                 </div>
               </>
+            )}
+
+            {page === "performance" && (
+              <div className="perf-pane">
+                <section className="pref-section">
+                  <div className="pref-section-title">全量渲染</div>
+                  <div className="pref-section-desc">
+                    导入后立即在后台预热全部缩略图；页数不超过上限时，一次性渲染全部列表行 / 网格卡片，
+                    滚动到任意位置都直接显示、无需等待。超过上限自动改为虚拟滚动（只渲染可见区域），
+                    避免超长列表卡顿，缩略图仍会全部预热。
+                  </div>
+                  <div className="pref-card">
+                    <div className="pref-row perf-row">
+                      <div className="pref-text">
+                        <div className="pref-title">全量渲染上限</div>
+                        <div className="pref-desc">
+                          当前任务页数 ≤ 上限时全量渲染；默认 300 页，可自定义选择。
+                        </div>
+                      </div>
+                      <div
+                        className="seg pref-seg perf-seg"
+                        role="group"
+                        aria-label="全量渲染上限"
+                      >
+                        {RENDER_LIMIT_OPTIONS.map((o) => (
+                          <button
+                            key={o.value}
+                            className={renderLimit === o.value ? "active" : ""}
+                            onClick={() => onRenderLimitChange(o.value)}
+                            aria-pressed={renderLimit === o.value}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="perf-status">
+                    {renderLimit === 0 ? (
+                      <>
+                        当前：<b>不限</b>，始终一次性渲染全部页面（超长列表首次渲染可能变慢）
+                      </>
+                    ) : (
+                      <>
+                        当前：≤ <b>{renderLimit}</b> 页全量渲染，超过自动回退虚拟滚动
+                      </>
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {page === "cache" && (
+              <div className="cache-pane">
+                {/* 后续其他缓存 / 存储相关设置可继续加入本页 */}
+                <section className="pref-section">
+                  <div className="pref-section-title">缩略图缓存</div>
+                  <div className="pref-section-desc">
+                    列表与网格的缩略图保存在本地缓存目录（长边 512px 的 JPEG），用于加速滚动加载；
+                    超出上限后自动清理最久未使用的文件。大图查看与打包始终使用原图，清理缓存不影响任何图片与任务。
+                  </div>
+                  <div className="pref-card">
+                    {cacheState.status === "loading" && (
+                      <div className="pref-row">
+                        <span className="pref-label">正在读取缓存信息…</span>
+                      </div>
+                    )}
+                    {cacheState.status === "error" && (
+                      <>
+                        <div className="pref-row">
+                          <span className="pref-label">读取缓存信息失败</span>
+                          <span className="pref-value cache-error">{cacheState.message}</span>
+                        </div>
+                        <div className="pref-row">
+                          <span className="pref-label">重试</span>
+                          <button
+                            className="link-btn"
+                            onClick={() => void loadCacheStats()}
+                          >
+                            重新读取
+                          </button>
+                        </div>
+                      </>
+                    )}
+                    {cacheState.status === "ready" && (
+                      <>
+                        <div className="pref-row">
+                          <span className="pref-label">当前占用</span>
+                          <span className="pref-value mono">
+                            {formatBytes(cacheState.stats.bytes)}
+                          </span>
+                        </div>
+                        <div className="pref-row">
+                          <span className="pref-label">缩略图数量</span>
+                          <span className="pref-value mono">{cacheState.stats.files} 张</span>
+                        </div>
+                        <div className="pref-row">
+                          <span className="pref-label">自动清理上限</span>
+                          <span className="pref-value mono">
+                            {formatBytes(cacheState.stats.limitBytes)}
+                          </span>
+                        </div>
+                        <div className="pref-row">
+                          <span className="pref-label">缓存位置</span>
+                          <span className="pref-value cache-path" title={cacheState.stats.dir}>
+                            {cacheState.stats.dir}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  <div className="cache-actions">
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleClearCache()}
+                      disabled={
+                        clearingCache ||
+                        cacheState.status !== "ready" ||
+                        cacheState.stats.files === 0
+                      }
+                    >
+                      {clearingCache ? "正在清理…" : "清理缩略图缓存"}
+                    </button>
+                    {cacheNote && (
+                      <span className={`cache-note ${cacheNote.kind}`}>{cacheNote.text}</span>
+                    )}
+                  </div>
+                </section>
+              </div>
             )}
 
             {page === "about" && (

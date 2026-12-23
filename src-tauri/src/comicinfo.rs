@@ -51,7 +51,10 @@ mod tests {
             series: "系列".into(),
             volume: "2".into(),
             reading_direction: dir,
-            pages: vec![PageImage { path: "1".into(), filename: "1.jpg".into() }],
+            pages: vec![PageImage {
+                path: "1".into(),
+                filename: "1.jpg".into(),
+            }],
             source_dir: None,
         }
     }

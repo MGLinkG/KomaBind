@@ -1,17 +1,39 @@
-import { useState } from "react";
-import PageList, { type PageViewMode } from "./PageList";
+import { useEffect, useMemo, useRef, useState } from "react";
+import PageList, { type ChapterBadge, type PageViewMode } from "./PageList";
+import ChapterView from "./ChapterView";
 import SettingsDrawer from "./SettingsDrawer";
 import SortMenu, { type SortKey, type SortState } from "./SortMenu";
 import { PlusIcon } from "./Icons";
+import { usePersistentState } from "@/lib/storage";
+import { usePrewarmProgress } from "@/lib/thumbnails";
+import {
+  CHAPTER_COLORS,
+  chapterFileStem,
+  defaultChapterName,
+  selectionChapterImpact,
+  type ChapterSelectionImpact,
+} from "@/lib/chapters";
+import {
+  clampZoomIndex,
+  defaultZoomIndex,
+  sanitizeZoomIndex,
+  zoomLevels,
+  zoomPercentLabel,
+} from "@/lib/zoom";
 import type { ComicTask, PackOptions, PageImage } from "@/types";
+
+/** 编辑区视图：列表 / 网格 / 分话（按话分组展示与导出）。 */
+export type EditorView = PageViewMode | "chapters";
 
 interface TaskEditorProps {
   task: ComicTask;
   options: PackOptions;
-  viewMode: PageViewMode;
+  viewMode: EditorView;
+  /** 全量渲染上限（页）：≤ 上限时一次性渲染全部页面，超过回退虚拟滚动 */
+  renderLimit: number;
   busy: boolean;
   sortState: SortState;
-  onViewModeChange: (mode: PageViewMode) => void;
+  onViewModeChange: (mode: EditorView) => void;
   onChange: (patch: Partial<ComicTask>) => void;
   onPagesChange: (pages: PageImage[]) => void;
   onSortSelect: (key: SortKey) => void;
@@ -20,13 +42,183 @@ interface TaskEditorProps {
   onRemovePage: (index: number) => void;
   onRenamePage: (index: number, newStem: string) => void;
   onOptionsChange: (patch: Partial<PackOptions>) => void;
+  /** 创建一话：name 话名，paths 选中页路径（整本页序），exportNow 是否立即导出 CBZ */
+  onCreateChapter: (name: string, paths: string[], exportNow: boolean) => void;
+  onRenameChapter: (id: string, name: string) => void;
+  onRemoveChapter: (id: string) => void;
+  onExportChapter: (id: string) => void;
+  onExportAllChapters: () => void;
+  /** 轻量提示（如「未选择页面，已退出分话选择」） */
+  onToast: (kind: "ok" | "err", text: string) => void;
 }
 
-/** 主编辑区：全屏沉浸式页序 + 悬浮工具条 + 悬浮设置按钮/右侧抽屉。 */
+/** 工具条上的缩略图预热进度：仅在预热进行中显示，全部完成自动隐藏。 */
+function PrewarmIndicator() {
+  const progress = usePrewarmProgress();
+  if (!progress.running || progress.total === 0) return null;
+  return (
+    <span
+      className="fb-prewarm"
+      role="status"
+      aria-live="polite"
+      title={`正在准备全部缩略图（${progress.done}/${progress.total}），完成后滚动即可直接浏览`}
+    >
+      <span className="fb-prewarm-spin" aria-hidden="true" />
+      准备缩略图 {progress.done}/{progress.total}
+    </span>
+  );
+}
+
+/** 创建话弹窗：输入话名，可仅保存分组或保存并导出 CBZ。 */
+function ChapterNameDialog({
+  pageCount,
+  bookTitle,
+  defaultName,
+  impacts,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  pageCount: number;
+  bookTitle: string;
+  defaultName: string;
+  /** 选中页从已有话移出 / 移空的影响 */
+  impacts: ChapterSelectionImpact[];
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (name: string, exportNow: boolean) => void;
+}) {
+  const [draft, setDraft] = useState(defaultName);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busyRef.current) cancelRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    const el = inputRef.current;
+    if (el) {
+      el.focus();
+      el.select();
+    }
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const trimmed = draft.trim();
+  const fileName = `${chapterFileStem(bookTitle, trimmed || defaultName)}.cbz`;
+  const disabled = busy || !trimmed;
+
+  return (
+    <div
+      className="modal-overlay"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div
+        className="create-dialog chapter-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="chapter-dialog-title"
+      >
+        <header className="create-head">
+          <div className="create-title" id="chapter-dialog-title">
+            打包为 1 话
+          </div>
+          <button
+            className="btn btn-icon btn-ghost"
+            onClick={onCancel}
+            disabled={busy}
+            title="关闭（Esc）"
+            aria-label="关闭"
+          >
+            ✕
+          </button>
+        </header>
+
+        <div className="create-body">
+          <div className="create-preview">
+            <span className="cp-source">已选 {pageCount} 页</span>
+            <span className="cp-pages" title={fileName}>
+              {fileName}
+            </span>
+          </div>
+
+          <div className="field">
+            <label htmlFor="chapter-name">话名（导出文件为「书名-话名.cbz」）</label>
+            <input
+              id="chapter-name"
+              ref={inputRef}
+              className="input"
+              value={draft}
+              placeholder={defaultName}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (!disabled) onConfirm(trimmed, true);
+                }
+              }}
+            />
+          </div>
+
+          {impacts.length > 0 && (
+            <div className="chapter-impact" role="note">
+              选中的页面中有{" "}
+              {impacts.map((item, idx) => (
+                <span key={`${item.name}-${idx}`}>
+                  {idx > 0 ? "、" : ""}
+                  <b>{item.moved}</b> 页原属「{item.name}」
+                  {item.emptied ? "（原话将被移空并自动移除）" : ""}
+                </span>
+              ))}
+              ，保存后将移入本话。
+            </div>
+          )}
+
+          <div className="create-hint">
+            话内页序遵循当前整本页序；保存后可在「分话」视图继续重命名、删除或单独导出。
+          </div>
+        </div>
+
+        <footer className="create-foot">
+          <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>
+            取消
+          </button>
+          <button
+            className="btn btn-ghost"
+            onClick={() => onConfirm(trimmed, false)}
+            disabled={disabled}
+            title="只保存分组，稍后再导出"
+          >
+            仅保存
+          </button>
+          <button
+            className="btn btn-primary"
+            onClick={() => onConfirm(trimmed, true)}
+            disabled={disabled}
+            title="保存分组并选择保存路径导出 CBZ"
+          >
+            保存并导出 CBZ
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/** 主编辑区：全屏沉浸式页序 + 悬浮工具条 + 分话视图 + 悬浮设置按钮/右侧抽屉。 */
 export default function TaskEditor({
   task,
   options,
   viewMode,
+  renderLimit,
   busy,
   sortState,
   onViewModeChange,
@@ -38,53 +230,302 @@ export default function TaskEditor({
   onRemovePage,
   onRenamePage,
   onOptionsChange,
+  onCreateChapter,
+  onRenameChapter,
+  onRemoveChapter,
+  onExportChapter,
+  onExportAllChapters,
+  onToast,
 }: TaskEditorProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // 分话选择模式：页序区点击页面切换选中（拖拽禁用），工具条切换为选择操作条
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [chapterDialogOpen, setChapterDialogOpen] = useState(false);
+
+  // 缩放档位：列表与网格各自记忆，默认 100%
+  const [rawGridZoom, setGridZoom] = usePersistentState<number>(
+    "komabind.zoom.grid",
+    defaultZoomIndex("grid"),
+  );
+  const [rawListZoom, setListZoom] = usePersistentState<number>(
+    "komabind.zoom.list",
+    defaultZoomIndex("list"),
+  );
+  const zoomView: PageViewMode = viewMode === "grid" ? "grid" : "list";
+  const gridZoomIdx = sanitizeZoomIndex("grid", rawGridZoom);
+  const listZoomIdx = sanitizeZoomIndex("list", rawListZoom);
+  const zoomIdx = zoomView === "grid" ? gridZoomIdx : listZoomIdx;
+  const levels = zoomLevels(zoomView);
+  const zoom = levels[zoomIdx];
+  const zoomPct = zoomPercentLabel(zoom);
+
+  const setZoomIndex = (idx: number) => {
+    const next = clampZoomIndex(zoomView, idx);
+    if (zoomView === "grid") setGridZoom(next);
+    else setListZoom(next);
+  };
+  const zoomStep = (dir: -1 | 1) => setZoomIndex(zoomIdx + dir);
+  const resetZoom = () => setZoomIndex(defaultZoomIndex(zoomView));
+
+  // 切换任务时退出选择、关闭弹窗，避免把上一本的选中页带到新任务
+  useEffect(() => {
+    setSelectMode(false);
+    setSelected(new Set());
+    setChapterDialogOpen(false);
+  }, [task.id]);
+
+  // 页序变化（删除/重命名等）后清理已不存在的选中路径
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const alive = new Set(task.pages.map((p) => p.path));
+      let changed = false;
+      const next = new Set<string>();
+      for (const p of prev) {
+        if (alive.has(p)) next.add(p);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [task.pages]);
+
+  // 页序 / 网格中每页的话徽标信息（话颜色按话序号循环）
+  const chapterBadges = useMemo(() => {
+    const map = new Map<string, ChapterBadge>();
+    task.chapters.forEach((c, i) => {
+      const color = i % CHAPTER_COLORS;
+      for (const p of c.paths) map.set(p, { name: c.name, color });
+    });
+    return map;
+  }, [task.chapters]);
+
+  /**
+   * 点「完成」：已选页面时打开打包弹窗（取消返回选择模式并保留勾选）；
+   * 未选页面时直接退出并给出轻提示，避免勾选结果静默丢失。
+   */
+  const finishSelect = () => {
+    if (selected.size === 0) {
+      setSelectMode(false);
+      onToast("ok", "未选择页面，已退出分话选择");
+      return;
+    }
+    setChapterDialogOpen(true);
+  };
+
+  // 当前选中页对已有分话的影响（创建话弹窗中提示）
+  const selectionImpacts = useMemo(
+    () => selectionChapterImpact(task.chapters, selected),
+    [task.chapters, selected],
+  );
+
+  const enterSelect = () => {
+    setSelected(new Set());
+    setSelectMode(true);
+  };
+
+  /** 从分话视图进入选择：切回列表视图并开启选择模式 */
+  const startSelect = () => {
+    onViewModeChange("list");
+    enterSelect();
+  };
+
+  const handleViewChange = (next: EditorView) => {
+    if (next === "chapters") {
+      setSelectMode(false);
+      setSelected(new Set());
+    }
+    onViewModeChange(next);
+  };
+
+  const selectAll = () => setSelected(new Set(task.pages.map((p) => p.path)));
+  const clearSelection = () => setSelected(new Set());
+
+  // 选择模式下按 Esc 退出（弹窗 / 抽屉打开时由它们自行处理）
+  useEffect(() => {
+    if (!selectMode || chapterDialogOpen || drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectMode(false);
+        setSelected(new Set());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectMode, chapterDialogOpen, drawerOpen]);
+
+  const handleCreateChapter = (name: string, exportNow: boolean) => {
+    const paths = task.pages.filter((p) => selected.has(p.path)).map((p) => p.path);
+    setChapterDialogOpen(false);
+    if (paths.length === 0) return;
+    onCreateChapter(name, paths, exportNow);
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+
+  const hasPages = task.pages.length > 0;
+  const selecting = selectMode && hasPages;
 
   return (
     <div className="stage">
-      {/* 悬浮工具条：当前书名、页数、视图切换、排序下拉、添加图片 */}
-      <div className="float-bar">
-        <span className="fb-title" title={task.title}>
-          {task.title || "未命名"}
-        </span>
-        <span className="fb-count">{task.pages.length} 页</span>
-        <span className="fb-sep" />
-        <div className="view-toggle" role="group" aria-label="图片展示方式">
+      {selecting ? (
+        /* 选择模式操作条：替换常规工具条 */
+        <div className="float-bar select-bar" role="toolbar" aria-label="分话选择">
+          <span className="sb-badge">分话选择</span>
+          <span className="sb-hint">点击勾选 · Shift 连选</span>
+          <span className="sb-count">
+            已选 <b>{selected.size}</b> 页
+          </span>
+          <span className="sb-spacer" />
           <button
-            className={viewMode === "list" ? "active" : ""}
-            onClick={() => onViewModeChange("list")}
-            title="列表视图"
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={selectAll}
+            disabled={busy || selected.size === task.pages.length}
           >
-            ☰ 列表
+            全选
           </button>
           <button
-            className={viewMode === "grid" ? "active" : ""}
-            onClick={() => onViewModeChange("grid")}
-            title="网格视图"
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={clearSelection}
+            disabled={busy || selected.size === 0}
           >
-            ▦ 网格
+            清除
+          </button>
+          <button
+            type="button"
+            className="btn btn-tonal btn-sm"
+            onClick={() => setChapterDialogOpen(true)}
+            disabled={busy || selected.size === 0}
+            title="把已选页面打包为 1 话"
+          >
+            打包为 1 话
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={finishSelect}
+            disabled={busy}
+            title={
+              selected.size > 0
+                ? `保存已选的 ${selected.size} 页为 1 话`
+                : "退出分话选择（Esc）"
+            }
+          >
+            完成
           </button>
         </div>
-        <SortMenu
-          value={sortState}
-          disabled={busy}
-          onSelect={onSortSelect}
-          onToggleDir={onSortToggleDir}
-        />
-        <button
-          className="btn btn-tonal btn-sm fb-add"
-          onClick={onAddImages}
-          disabled={busy}
-          title="向当前任务追加图片（可多选）"
-        >
-          <PlusIcon size={13} />
-          添加图片
-        </button>
-      </div>
+      ) : (
+        /* 悬浮工具条：当前书名、页数、视图切换、排序、缩放、选择、添加图片 */
+        <div className="float-bar">
+          <span className="fb-title" title={task.title}>
+            {task.title || "未命名"}
+          </span>
+          <span className="fb-count">
+            {task.pages.length} 页{task.chapters.length > 0 ? ` · ${task.chapters.length} 话` : ""}
+          </span>
+          <PrewarmIndicator />
+          <span className="fb-sep" />
+          <div className="view-toggle" role="group" aria-label="图片展示方式">
+            <button
+              className={viewMode === "list" ? "active" : ""}
+              onClick={() => handleViewChange("list")}
+              title="列表视图"
+            >
+              ☰ 列表
+            </button>
+            <button
+              className={viewMode === "grid" ? "active" : ""}
+              onClick={() => handleViewChange("grid")}
+              title="网格视图"
+            >
+              ▦ 网格
+            </button>
+            <button
+              className={viewMode === "chapters" ? "active" : ""}
+              onClick={() => handleViewChange("chapters")}
+              title="分话视图：按话分组查看、管理与导出"
+            >
+              ▤ 分话
+            </button>
+          </div>
+          <SortMenu
+            value={sortState}
+            disabled={busy || viewMode === "chapters"}
+            onSelect={onSortSelect}
+            onToggleDir={onSortToggleDir}
+          />
+          {hasPages && viewMode !== "chapters" && (
+            <div className="zoom-ctl" role="group" aria-label="图片缩放">
+              <button
+                type="button"
+                className="zoom-btn"
+                onClick={() => zoomStep(-1)}
+                disabled={zoomIdx <= 0}
+                title="缩小（Ctrl/⌘ + 滚轮向下）"
+                aria-label="缩小"
+              >
+                −
+              </button>
+              <input
+                className="zoom-range"
+                type="range"
+                min={0}
+                max={levels.length - 1}
+                step={1}
+                value={zoomIdx}
+                onChange={(e) => setZoomIndex(Number(e.target.value))}
+                aria-label="缩放档位"
+                aria-valuetext={zoomPct}
+                title="拖动调整图片大小（也可 Ctrl/⌘ + 滚轮）"
+              />
+              <button
+                type="button"
+                className="zoom-btn"
+                onClick={() => zoomStep(1)}
+                disabled={zoomIdx >= levels.length - 1}
+                title="放大（Ctrl/⌘ + 滚轮向上）"
+                aria-label="放大"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                className="zoom-pct"
+                onClick={resetZoom}
+                title="重置为 100%"
+                aria-label={`当前缩放 ${zoomPct}，点击重置为 100%`}
+              >
+                {zoomPct}
+              </button>
+            </div>
+          )}
+          {hasPages && viewMode !== "chapters" && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm fb-select"
+              onClick={enterSelect}
+              disabled={busy}
+              title="勾选部分页面打包为 1 话"
+            >
+              选择分话
+            </button>
+          )}
+          <button
+            className="btn btn-tonal btn-sm fb-add"
+            onClick={onAddImages}
+            disabled={busy}
+            title="向当前任务追加图片（可多选）"
+          >
+            <PlusIcon size={13} />
+            添加图片
+          </button>
+        </div>
+      )}
 
       {/* 页序占满整个舞台；无页时显示占位提示 */}
-      {task.pages.length === 0 ? (
+      {!hasPages ? (
         <div className="stage-empty">
           <div className="se-icon" aria-hidden="true">
             <svg
@@ -113,6 +554,16 @@ export default function TaskEditor({
             添加图片
           </button>
         </div>
+      ) : viewMode === "chapters" ? (
+        <ChapterView
+          task={task}
+          busy={busy}
+          onRenameChapter={onRenameChapter}
+          onRemoveChapter={onRemoveChapter}
+          onExportChapter={onExportChapter}
+          onExportAllChapters={onExportAllChapters}
+          onStartSelect={startSelect}
+        />
       ) : (
         <PageList
           pages={task.pages}
@@ -120,15 +571,22 @@ export default function TaskEditor({
           onRemove={onRemovePage}
           onRename={onRenamePage}
           viewMode={viewMode}
+          renderLimit={renderLimit}
+          zoom={zoom}
+          onZoomStep={zoomStep}
+          chapterBadges={task.chapters.length > 0 ? chapterBadges : undefined}
+          selectMode={selectMode}
+          selectedPaths={selected}
+          onSelectionChange={setSelected}
         />
       )}
 
-      {/* 右下角悬浮入口：打开书籍信息与打包选项抽屉 */}
+      {/* 右下角悬浮入口：打开「打包信息」抽屉 */}
       <button
         className="fab"
         onClick={() => setDrawerOpen(true)}
-        title="书籍信息与打包选项"
-        aria-label="书籍信息与打包选项"
+        title="打包信息"
+        aria-label="打包信息"
         aria-expanded={drawerOpen}
       >
         <svg
@@ -146,7 +604,7 @@ export default function TaskEditor({
           <circle cx="9" cy="12" r="2" fill="currentColor" stroke="none" />
           <circle cx="14" cy="18" r="2" fill="currentColor" stroke="none" />
         </svg>
-        书籍信息 · 选项
+        打包信息
       </button>
 
       <SettingsDrawer
@@ -154,9 +612,27 @@ export default function TaskEditor({
         onClose={() => setDrawerOpen(false)}
         task={task}
         options={options}
+        busy={busy}
         onChange={onChange}
         onOptionsChange={onOptionsChange}
+        onExportAllChapters={onExportAllChapters}
+        onManageChapters={() => {
+          setDrawerOpen(false);
+          onViewModeChange("chapters");
+        }}
       />
+
+      {chapterDialogOpen && (
+        <ChapterNameDialog
+          pageCount={selected.size}
+          bookTitle={task.title}
+          defaultName={defaultChapterName(task.chapters)}
+          impacts={selectionImpacts}
+          busy={busy}
+          onCancel={() => setChapterDialogOpen(false)}
+          onConfirm={handleCreateChapter}
+        />
+      )}
     </div>
   );
 }

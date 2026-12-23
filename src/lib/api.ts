@@ -29,6 +29,17 @@ export function createTask(
   return invoke<ComicTask>("create_task", { title, pages, sourceDir });
 }
 
+/** 拖拽路径分类结果：区分文件夹与可识别的图片文件。 */
+export interface DropPaths {
+  dirs: string[];
+  images: string[];
+}
+
+/** 拖拽路径分类：文件夹走「扫描文件夹」，图片走「创建任务」。 */
+export function classifyDropPaths(paths: string[]): Promise<DropPaths> {
+  return invoke<DropPaths>("classify_drop_paths", { paths });
+}
+
 /** 重命名单页图片文件（仅改文件名主体，保留扩展名），同步重命名磁盘文件。 */
 export function renamePage(path: string, newStem: string): Promise<PageImage> {
   return invoke<PageImage>("rename_page", { path, newStem });
@@ -57,6 +68,28 @@ export function packBatch(
   outputDir: string,
 ): Promise<PackResult[]> {
   return invoke<PackResult[]>("pack_batch", { tasks, options, outputDir });
+}
+
+/** 获取（必要时由后端生成）列表/网格缩略图，返回缓存文件路径。 */
+export function getThumbnail(path: string): Promise<string> {
+  return invoke<string>("get_thumbnail", { path });
+}
+
+export interface ThumbCacheStats {
+  bytes: number;
+  files: number;
+  dir: string;
+  limitBytes: number;
+}
+
+/** 缩略图缓存统计（设置页展示）。 */
+export function thumbCacheStats(): Promise<ThumbCacheStats> {
+  return invoke<ThumbCacheStats>("thumb_cache_stats");
+}
+
+/** 清空缩略图缓存，返回释放的字节数；不影响原图与打包结果。 */
+export function clearThumbCache(): Promise<number> {
+  return invoke<number>("clear_thumb_cache");
 }
 
 // ---------- 系统对话框 ----------

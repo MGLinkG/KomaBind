@@ -9,6 +9,14 @@ export interface PageImage {
   origIndex?: number;
 }
 
+/** 书内的一话（章节）：只保存归属页面的路径集合，页序/导出顺序一律以整本页序为准。 */
+export interface Chapter {
+  id: string;
+  name: string;
+  /** 归属本话的页面路径（同一页最多属于一个话，不存在于任务页序中的路径应被清理） */
+  paths: string[];
+}
+
 export interface ComicTask {
   id: string;
   title: string;
@@ -18,6 +26,8 @@ export interface ComicTask {
   readingDirection: ReadingDirection;
   pages: PageImage[];
   sourceDir: string | null;
+  /** 分话分组（仅前端内存态，不参与后端打包数据的序列化） */
+  chapters: Chapter[];
 }
 
 export interface PackOptions {

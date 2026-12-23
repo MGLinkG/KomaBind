@@ -30,7 +30,12 @@ fn safe_entry_name(original: &str) -> String {
 ///
 /// - 补零：`001.jpg`、`002.jpg`…（固定 3 位，超过 999 页自然扩展）。
 /// - 不补零：保留原文件名；重名（忽略大小写）时追加 `_2`、`_3` 后缀避免冲突。
-fn zip_page_name(index: usize, original: &str, pad_zeroes: bool, used: &mut HashSet<String>) -> String {
+fn zip_page_name(
+    index: usize,
+    original: &str,
+    pad_zeroes: bool,
+    used: &mut HashSet<String>,
+) -> String {
     let original = safe_entry_name(original);
     let p = Path::new(&original);
     let ext = p
@@ -132,8 +137,7 @@ fn temp_output_path(output_path: &Path) -> PathBuf {
 /// 将任务内容写入已打开的 ZIP 文件（STORE 流式写入，不二次压缩，不把整本读进内存）。
 fn write_archive(task: &ComicTask, options: PackOptions, file: File) -> Result<(), String> {
     let mut zip = ZipWriter::new(file);
-    let file_options =
-        SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let file_options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
 
     let mut used: HashSet<String> = HashSet::new();
     if options.write_comicinfo {
@@ -145,8 +149,8 @@ fn write_archive(task: &ComicTask, options: PackOptions, file: File) -> Result<(
         let name = zip_page_name(i, &page.filename, options.pad_zeroes, &mut used);
         zip.start_file(&name, file_options)
             .map_err(|e| format!("写入 {name} 失败：{e}"))?;
-        let mut src = File::open(&page.path)
-            .map_err(|e| format!("打开图片失败 {}：{e}", page.path))?;
+        let mut src =
+            File::open(&page.path).map_err(|e| format!("打开图片失败 {}：{e}", page.path))?;
         std::io::copy(&mut src, &mut zip).map_err(|e| format!("复制图片失败：{e}"))?;
     }
 
@@ -241,7 +245,10 @@ mod tests {
         assert_eq!(zip_page_name(9, "b.png", true, &mut used), "010.png");
         assert_eq!(zip_page_name(0, "page1.jpg", false, &mut used), "page1.jpg");
         // 重名去重
-        assert_eq!(zip_page_name(1, "page1.jpg", false, &mut used), "page1_2.jpg");
+        assert_eq!(
+            zip_page_name(1, "page1.jpg", false, &mut used),
+            "page1_2.jpg"
+        );
     }
 
     #[test]
@@ -268,7 +275,10 @@ mod tests {
     fn zip_entry_names_are_sanitized() {
         let mut used = HashSet::new();
         // 路径分隔符不会进入 ZIP 条目名
-        assert_eq!(zip_page_name(0, "../evil.jpg", false, &mut used), "evil.jpg");
+        assert_eq!(
+            zip_page_name(0, "../evil.jpg", false, &mut used),
+            "evil.jpg"
+        );
         assert_eq!(zip_page_name(1, "a/b.png", false, &mut used), "b.png");
         // 忽略大小写的重名也会去重
         assert_eq!(zip_page_name(2, "PAGE.JPG", false, &mut used), "PAGE.JPG");
@@ -390,9 +400,12 @@ mod tests {
         };
 
         let out_dir = dir.join("out");
-        let results =
-            pack_batch(&[make_task("a"), make_task("b")], PackOptions::default(), &out_dir)
-                .unwrap();
+        let results = pack_batch(
+            &[make_task("a"), make_task("b")],
+            PackOptions::default(),
+            &out_dir,
+        )
+        .unwrap();
         let names: Vec<String> = results
             .iter()
             .map(|r| {

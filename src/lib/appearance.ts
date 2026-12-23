@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-// ===== 外观偏好：主题模式 / 强调色 / 界面密度 / 动态效果 =====
+// ===== 外观偏好：主题模式 / 纯黑深色 / 强调色 / 界面密度 / 动态效果 =====
 
 export type ThemeMode = "light" | "dark" | "system";
 export type AccentId = "violet" | "ocean" | "teal" | "amber" | "rose" | "red" | "slate";
@@ -34,16 +34,20 @@ const KEY_THEME = "komabind-theme";
 const KEY_ACCENT = "komabind-accent";
 const KEY_DENSITY = "komabind-density";
 const KEY_MOTION = "komabind-motion";
+const KEY_PURE_BLACK = "komabind-pure-black";
 const MEDIA = "(prefers-color-scheme: dark)";
 
 export interface AppearanceState {
   mode: ThemeMode;
+  /** 纯黑深色（OLED）开关：仅在实际为深色主题时生效，状态始终保留 */
+  pureBlack: boolean;
   accent: AccentId;
   density: Density;
   motion: MotionPref;
   /** 解析后的实际明暗主题 */
   resolved: "light" | "dark";
   setMode: (m: ThemeMode) => void;
+  setPureBlack: (v: boolean) => void;
   setAccent: (a: AccentId) => void;
   setDensity: (d: Density) => void;
   setMotion: (m: MotionPref) => void;
@@ -116,11 +120,15 @@ const THEME_MODES = ["light", "dark", "system"] as const;
 const ACCENT_IDS = ACCENTS.map((a) => a.id) as AccentId[];
 const DENSITIES = ["standard", "compact"] as const;
 const MOTIONS = ["standard", "reduced"] as const;
+const PURE_BLACK_VALUES = ["on", "off"] as const;
 
-/** 全局外观偏好：主题模式、强调色、界面密度、动态效果，全部持久化到 localStorage。 */
+/** 全局外观偏好：主题模式、纯黑深色、强调色、界面密度、动态效果，全部持久化到 localStorage。 */
 export function useAppearance(): AppearanceState {
   const [mode, setMode] = useState<ThemeMode>(() =>
     read<ThemeMode>(KEY_THEME, THEME_MODES, "system"),
+  );
+  const [pureBlack, setPureBlack] = useState<boolean>(
+    () => read(KEY_PURE_BLACK, PURE_BLACK_VALUES, "off") === "on",
   );
   const [accent, setAccent] = useState<AccentId>(() =>
     read<AccentId>(KEY_ACCENT, ACCENT_IDS, DEFAULT_ACCENT),
@@ -155,6 +163,18 @@ export function useAppearance(): AppearanceState {
     }
   }, [mode, resolved]);
 
+  // 纯黑标记始终写入 DOM，是否生效交给 tokens.css 的
+  // :root[data-theme="dark"][data-pure-black="true"] 选择器判断，
+  // 这样「跟随系统」在明暗之间切换时无需额外同步逻辑。
+  useEffect(() => {
+    document.documentElement.dataset.pureBlack = pureBlack ? "true" : "false";
+    try {
+      localStorage.setItem(KEY_PURE_BLACK, pureBlack ? "on" : "off");
+    } catch {
+      /* 存储不可用时忽略 */
+    }
+  }, [pureBlack]);
+
   useEffect(() => {
     applyAccent(accent, resolved);
     try {
@@ -184,6 +204,7 @@ export function useAppearance(): AppearanceState {
 
   const reset = useCallback(() => {
     setMode("system");
+    setPureBlack(false);
     setAccent(DEFAULT_ACCENT);
     setDensity("standard");
     setMotion("standard");
@@ -191,11 +212,13 @@ export function useAppearance(): AppearanceState {
 
   return {
     mode,
+    pureBlack,
     accent,
     density,
     motion,
     resolved,
     setMode,
+    setPureBlack,
     setAccent,
     setDensity,
     setMotion,
