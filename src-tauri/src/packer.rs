@@ -80,7 +80,7 @@ fn zip_page_name(
 }
 
 /// Windows 保留设备名（CON / PRN / AUX / NUL / COM1-9 / LPT1-9，含带扩展名形式）。
-fn is_windows_reserved(name: &str) -> bool {
+pub(crate) fn is_windows_reserved(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -321,7 +321,7 @@ mod tests {
         assert_eq!(zip.len(), 4);
         let mut names: Vec<String> = Vec::new();
         for i in 0..zip.len() {
-            names.push(zip.by_index(i).unwrap().name().to_string());
+            names.push(zip.by_index(i).unwrap().name().unwrap().into_owned());
         }
         assert!(names.contains(&"001.jpg".to_string()));
         assert!(names.contains(&"002.jpg".to_string()));

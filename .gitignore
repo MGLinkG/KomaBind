@@ -12,6 +12,13 @@ src-tauri/gen/*
 *.log
 .DS_Store
 Thumbs.db
+# 本地环境与密钥（禁止提交）
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
 # 编辑器
 .vscode/*
 !.vscode/extensions.json

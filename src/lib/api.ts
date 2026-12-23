@@ -1,13 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import type { ComicTask, PackOptions, PackResult, PageImage } from "@/types";
-
-const IMAGE_FILTERS = [
-  {
-    name: "漫画图片",
-    extensions: ["jpg", "jpeg", "png", "webp", "gif", "bmp"],
-  },
-];
 
 // ---------- Rust commands ----------
 
@@ -93,30 +85,20 @@ export function clearThumbCache(): Promise<number> {
 }
 
 // ---------- 系统对话框 ----------
+// 原生对话框统一由 Rust 侧弹出：用户真实选中的路径才会登记进会话白名单并返回，
+// 前端也不再持有 dialog 插件权限。
 
 /** 选择一个目录（用于目录扫描或输出目录）。 */
 export async function pickDirectory(title?: string): Promise<string | null> {
-  const r = await open({ directory: true, multiple: false, title });
-  return typeof r === "string" ? r : null;
+  return invoke<string | null>("pick_directory", { title: title ?? null });
 }
 
 /** 手动建任务 / 追加图片：可多选图片文件。 */
 export async function pickImportPaths(title = "选择图片（可多选）"): Promise<string[]> {
-  const r = await open({
-    multiple: true,
-    filters: IMAGE_FILTERS,
-    title,
-  });
-  if (!r) return [];
-  return Array.isArray(r) ? r : [r];
+  return invoke<string[]>("pick_import_paths", { title });
 }
 
 /** 单本打包的保存路径。 */
 export async function pickSavePath(defaultName: string): Promise<string | null> {
-  const r = await save({
-    defaultPath: defaultName,
-    filters: [{ name: "CBZ 漫画包", extensions: ["cbz"] }],
-    title: "保存 CBZ",
-  });
-  return typeof r === "string" ? r : null;
+  return invoke<string | null>("pick_save_path", { defaultName });
 }

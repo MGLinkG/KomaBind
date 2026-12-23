@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   basename,
+  ensureCbzExtension,
   fileStem,
   naturalCompare,
   sanitizeFilename,
@@ -42,5 +43,12 @@ describe("自然排序与路径拆分", () => {
     expect(fileStem("noext")).toBe("noext");
     expect(splitFilename("cover.PNG")).toEqual({ stem: "cover", ext: ".PNG" });
     expect(splitFilename("noext")).toEqual({ stem: "noext", ext: "" });
+  });
+
+  it("ensureCbzExtension 仅在缺少 .cbz 时补全", () => {
+    expect(ensureCbzExtension("/out/book.cbz")).toBe("/out/book.cbz");
+    expect(ensureCbzExtension("C:\\out\\BOOK.CBZ")).toBe("C:\\out\\BOOK.CBZ");
+    expect(ensureCbzExtension("/out/book")).toBe("/out/book.cbz");
+    expect(ensureCbzExtension("/out/book.zip")).toBe("/out/book.zip.cbz");
   });
 });

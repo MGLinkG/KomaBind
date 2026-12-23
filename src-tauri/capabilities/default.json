@@ -9,7 +9,14 @@
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
-    "dialog:default",
-    "opener:default"
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/MGLinkG/KomaBind" },
+        { "url": "https://github.com/MGLinkG/KomaBind/releases" }
+      ]
+    },
+    "updater:default",
+    "process:allow-restart"
   ]
 }

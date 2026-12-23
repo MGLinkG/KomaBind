@@ -1,7 +1,8 @@
 {
   "name": "koma-bind",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
+  "license": "MIT",
   "description": "KomaBind — 把散页漫画图片打包成 CBZ，支持批量任务、页序调整与 ComicInfo 元数据。",
   "type": "module",
   "scripts": {
@@ -21,8 +22,9 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@tanstack/react-virtual": "^3.10.0",
     "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/plugin-dialog": "^2.0.0",
     "@tauri-apps/plugin-opener": "^2.0.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

@@ -33,6 +33,11 @@ export function fileStem(name: string): string {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
+/** 确保保存路径以 `.cbz` 结尾（用户删掉扩展名时自动补上，与后端输出校验保持一致）。 */
+export function ensureCbzExtension(path: string): string {
+  return /\.cbz$/i.test(path) ? path : `${path}.cbz`;
+}
+
 /** 拆分文件名为主干 + 扩展名（含点），重命名时只编辑主干以保留扩展名。 */
 export function splitFilename(filename: string): { stem: string; ext: string } {
   const dot = filename.lastIndexOf(".");

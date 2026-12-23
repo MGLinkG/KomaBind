@@ -286,6 +286,13 @@ pub fn rename_page(path: &Path, new_stem: &str) -> Result<PageImage, String> {
         return Ok(page_from_path(path));
     }
 
+    // Windows 保留设备名（CON / NUL / COM1 等）会创建失败或指向系统设备，直接拒绝。
+    if crate::packer::is_windows_reserved(&new_filename) {
+        return Err(format!(
+            "文件名是系统保留名（如 CON、NUL），请更换：{new_filename}"
+        ));
+    }
+
     let parent = path
         .parent()
         .ok_or_else(|| "无法获取文件所在目录".to_string())?;
@@ -422,11 +429,12 @@ mod tests {
         assert!(err.contains("同名文件已存在"));
         assert!(base.join("cover.jpg").exists());
 
-        // 非法字符 / 空名 / 结尾点号应拒绝
+        // 非法字符 / 空名 / 结尾点号 / Windows 保留设备名应拒绝
         assert!(rename_page(&base.join("cover.jpg"), "a/b").is_err());
         assert!(rename_page(&base.join("cover.jpg"), "bad:name").is_err());
         assert!(rename_page(&base.join("cover.jpg"), "   ").is_err());
         assert!(rename_page(&base.join("cover.jpg"), "tail.").is_err());
+        assert!(rename_page(&base.join("cover.jpg"), "CON").is_err());
         assert!(base.join("cover.jpg").exists());
 
         let _ = fs::remove_dir_all(&base);

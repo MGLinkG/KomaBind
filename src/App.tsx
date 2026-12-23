@@ -5,7 +5,7 @@ import Sidebar from "@/components/Sidebar";
 import TaskEditor, { type EditorView } from "@/components/TaskEditor";
 import TitleBar from "@/components/TitleBar";
 import EmptyState from "@/components/EmptyState";
-import SettingsModal from "@/components/SettingsModal";
+import SettingsModal, { type SettingsPage } from "@/components/SettingsModal";
 import ExportChapterDialog from "@/components/ExportChapterDialog";
 import {
   CreateSourceDialog,
@@ -48,6 +48,7 @@ import {
 import { useAppearance } from "@/lib/appearance";
 import {
   basename,
+  ensureCbzExtension,
   fileStem,
   naturalCompare,
   sanitizeFilename,
@@ -60,6 +61,7 @@ import {
   sanitizeRenderLimit,
 } from "@/lib/renderLimit";
 import { GITHUB_REPO, GITHUB_RELEASES } from "@/lib/updates";
+import { useAppUpdater } from "@/lib/updater";
 import type { Chapter, ComicTask, PackOptions, PageImage } from "@/types";
 
 interface Toast {
@@ -123,6 +125,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("appearance");
+  const updater = useAppUpdater();
   // 按话导出前的未分组页确认弹窗（当前任务 / 批量打包）
   const [exportDialog, setExportDialog] = useState<
     { kind: "current" } | { kind: "batch" } | null
@@ -192,6 +196,42 @@ export default function App() {
     },
     [],
   );
+
+  const { checkSilently, clearTransient } = updater;
+
+  // 启动后延迟静默检查更新：发现新版本时显示顶部提示条并点亮设置角标；
+  // 失败或已是最新不打扰。开发模式不自动检查，避免干扰开发。
+  useEffect(() => {
+    if (import.meta.env.DEV) return;
+    const timer = window.setTimeout(() => {
+      void checkSilently();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [checkSilently]);
+
+  const openSettings = useCallback((page: SettingsPage = "appearance") => {
+    setSettingsPage(page);
+    setSettingsOpen(true);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    clearTransient();
+  }, [clearTransient]);
+
+  // macOS 更新安装完成后若设置窗口已关闭，用提示条提醒重启（带「查看更新」入口）。
+  const updateStatus = updater.state.status;
+  const prevUpdateStatusRef = useRef(updateStatus);
+  useEffect(() => {
+    const wasReady = prevUpdateStatusRef.current === "ready";
+    prevUpdateStatusRef.current = updateStatus;
+    if (updateStatus === "ready" && !wasReady && !settingsOpen) {
+      pushToast("ok", "更新已安装，重启应用后生效", {
+        label: "查看更新",
+        onClick: () => openSettings("update"),
+      });
+    }
+  }, [updateStatus, settingsOpen, openSettings, pushToast]);
 
   /** 按字段与方向返回新页序：原始顺序按 origIndex 本地排，其余走后端读取文件时间/大小。 */
   const sortPagesBy = useCallback(
@@ -665,7 +705,7 @@ export default function App() {
     if (!out) return;
     setBusy(true);
     try {
-      const r = await packCbz(activeTask, options, out);
+      const r = await packCbz(activeTask, options, ensureCbzExtension(out));
       pushToast("ok", `已导出：${r.outputPath}`);
     } catch (e) {
       pushToast("err", String(e));
@@ -734,7 +774,7 @@ export default function App() {
       if (!out) return;
       setBusy(true);
       try {
-        const r = await packCbz(sub, options, out);
+        const r = await packCbz(sub, options, ensureCbzExtension(out));
         pushToast("ok", `已导出「${chapter.name}」：${r.outputPath}`);
       } catch (e) {
         pushToast("err", String(e));
@@ -907,6 +947,29 @@ export default function App() {
   return (
     <div className="app">
       <TitleBar />
+      {updater.bannerVisible && updater.state.status === "available" && (
+        <div className="update-banner" role="status">
+          <span className="update-banner-dot" aria-hidden="true" />
+          <span className="update-banner-text">
+            发现新版本 <b>v{updater.state.info.version}</b>，可在应用内直接更新
+          </span>
+          <span className="update-banner-spacer" />
+          <button
+            className="btn btn-primary btn-sm update-banner-btn"
+            onClick={() => openSettings("update")}
+          >
+            查看更新
+          </button>
+          <button
+            className="update-banner-close"
+            onClick={updater.dismissBanner}
+            aria-label="关闭更新提示"
+            title="关闭"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       <div className="app-body">
         <Sidebar
           tasks={tasks}
@@ -955,12 +1018,13 @@ export default function App() {
       <footer className="footer-bar">
         <button
           className="btn btn-ghost btn-sm footer-settings"
-          onClick={() => setSettingsOpen(true)}
-          title="设置"
-          aria-label="设置"
+          onClick={() => openSettings("appearance")}
+          title={updater.hasUpdateBadge ? "设置（有新版本可用）" : "设置"}
+          aria-label={updater.hasUpdateBadge ? "设置，有新版本可用" : "设置"}
         >
           <GearIcon size={14} />
           设置
+          {updater.hasUpdateBadge && <span className="settings-badge" aria-hidden="true" />}
         </button>
         <span className="summary">
           共 <b>{tasks.length}</b> 本 · <b>{totalPages}</b> 页
@@ -1005,12 +1069,17 @@ export default function App() {
 
       <SettingsModal
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        initialPage={settingsPage}
+        onClose={closeSettings}
         appearance={appearance}
         renderLimit={renderLimit}
         onRenderLimitChange={handleRenderLimitChange}
+        updateState={updater.state}
+        onCheckUpdate={() => void updater.checkNow()}
+        onInstallUpdate={() => void updater.install()}
+        onRelaunch={() => void updater.relaunchApp()}
+        taskCount={tasks.length}
         onOpenReleases={() => openExternal(GITHUB_RELEASES)}
-        onOpenUrl={(url) => openExternal(url)}
         onOpenRepo={() => openExternal(GITHUB_REPO)}
       />
 

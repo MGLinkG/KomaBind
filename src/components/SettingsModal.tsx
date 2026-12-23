@@ -5,7 +5,12 @@ import { clearThumbCache, thumbCacheStats, type ThumbCacheStats } from "@/lib/ap
 import { ACCENTS, type AppearanceState, type ThemeMode } from "@/lib/appearance";
 import { invalidateThumbnails } from "@/lib/thumbnails";
 import { RENDER_LIMIT_OPTIONS } from "@/lib/renderLimit";
-import { checkLatestRelease, type ReleaseInfo } from "@/lib/updates";
+import {
+  downloadPercent,
+  formatDownloadProgress,
+  isWindowsPlatform,
+  type UpdateState,
+} from "@/lib/updater";
 import {
   CacheIcon,
   GearIcon,
@@ -16,28 +21,28 @@ import {
 } from "./Icons";
 import Switch from "./Switch";
 
+export type SettingsPage = "appearance" | "performance" | "cache" | "about" | "update";
+
 interface SettingsModalProps {
   open: boolean;
+  /** 打开时定位到的分类页（默认「外观」）。 */
+  initialPage?: SettingsPage;
   onClose: () => void;
   appearance: AppearanceState;
   /** 全量渲染上限（页，0 = 不限） */
   renderLimit: number;
   onRenderLimitChange: (limit: number) => void;
-  /** 打开 GitHub Releases 网页（备用入口）。 */
+  /** 应用内更新状态与操作（由 App 层的 useAppUpdater 提供）。 */
+  updateState: UpdateState;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
+  onRelaunch: () => void;
+  /** 当前任务数：重启会丢失未导出的任务，重启前用于确认提示。 */
+  taskCount: number;
+  /** 打开 GitHub Releases 网页（手动下载备用入口）。 */
   onOpenReleases: () => void;
-  /** 在系统浏览器打开指定 URL（用于下载新版）。 */
-  onOpenUrl: (url: string) => void;
   onOpenRepo: () => void;
 }
-
-type UpdateState =
-  | { status: "idle" }
-  | { status: "checking" }
-  | { status: "uptodate"; latest: string }
-  | { status: "available"; release: ReleaseInfo }
-  | { status: "error"; message: string };
-
-type SettingsPage = "appearance" | "performance" | "cache" | "about" | "update";
 
 const NAV_ITEMS: { id: SettingsPage; label: string; Icon: typeof PaletteIcon }[] = [
   { id: "appearance", label: "外观", Icon: PaletteIcon },
@@ -111,17 +116,22 @@ function ThemeMock({ mode }: { mode: ThemeMode }) {
 /** 设置弹窗：常见桌面软件「左侧分类导航 + 右侧选项内容」布局。 */
 export default function SettingsModal({
   open,
+  initialPage = "appearance",
   onClose,
   appearance,
   renderLimit,
   onRenderLimitChange,
+  updateState,
+  onCheckUpdate,
+  onInstallUpdate,
+  onRelaunch,
+  taskCount,
   onOpenReleases,
-  onOpenUrl,
   onOpenRepo,
 }: SettingsModalProps) {
-  const [page, setPage] = useState<SettingsPage>("appearance");
-  const [version, setVersion] = useState("0.1.1");
-  const [updateState, setUpdateState] = useState<UpdateState>({ status: "idle" });
+  const [page, setPage] = useState<SettingsPage>(initialPage);
+  const [version, setVersion] = useState("0.1.2");
+  const [confirmRelaunch, setConfirmRelaunch] = useState(false);
   const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheNote, setCacheNote] = useState<{ kind: "ok" | "err"; text: string } | null>(
@@ -132,18 +142,18 @@ export default function SettingsModal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  // 每次打开回到「外观」页并清空上次检测结果；Esc 关闭；聚焦关闭按钮
+  // 每次打开定位到指定分类页；Esc 关闭；聚焦关闭按钮
   useEffect(() => {
     if (!open) return;
-    setPage("appearance");
-    setUpdateState({ status: "idle" });
+    setPage(initialPage);
+    setConfirmRelaunch(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     closeRef.current?.focus();
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, initialPage]);
 
   // 从 Tauri 读取应用版本，非 Tauri 环境回退默认值
   useEffect(() => {
@@ -154,18 +164,6 @@ export default function SettingsModal({
       })
       .catch(() => {});
   }, [open]);
-
-  const runCheck = useCallback(async () => {
-    setUpdateState({ status: "checking" });
-    const result = await checkLatestRelease(version);
-    if (result.state === "up-to-date") {
-      setUpdateState({ status: "uptodate", latest: result.latest });
-    } else if (result.state === "available") {
-      setUpdateState({ status: "available", release: result.release });
-    } else {
-      setUpdateState({ status: "error", message: result.message });
-    }
-  }, [version]);
 
   const loadCacheStats = useCallback(async () => {
     setCacheState({ status: "loading" });
@@ -564,7 +562,7 @@ export default function SettingsModal({
                       className="link-btn"
                       onClick={() => {
                         setPage("update");
-                        void runCheck();
+                        onCheckUpdate();
                       }}
                     >
                       检查是否有新版本 ↗
@@ -588,12 +586,16 @@ export default function SettingsModal({
                 </div>
                 <div className="update-hero-title">当前版本 v{version}</div>
                 <div className="update-hero-desc">
-                  点击下方按钮向 GitHub 查询最新 Release；发现新版本时可直接前往下载。
+                  更新会直接在应用内下载、校验签名并安装，无需手动下载安装包。
                 </div>
                 <button
                   className="btn btn-primary"
-                  onClick={() => void runCheck()}
-                  disabled={updateState.status === "checking"}
+                  onClick={onCheckUpdate}
+                  disabled={
+                    updateState.status === "checking" ||
+                    updateState.status === "downloading" ||
+                    updateState.status === "ready"
+                  }
                 >
                   {updateState.status === "checking" ? "正在检查…" : "检查更新"}
                 </button>
@@ -601,46 +603,153 @@ export default function SettingsModal({
                 {updateState.status === "uptodate" && (
                   <div className="update-status ok">
                     <div className="update-status-title">✓ 当前已是最新版本</div>
-                    <div className="update-status-sub">
-                      最新公开版本为 v{updateState.latest}
-                    </div>
+                    <div className="update-status-sub">已是最新发布版本，无需更新。</div>
                   </div>
                 )}
 
                 {updateState.status === "available" && (
                   <div className="update-status new">
                     <div className="update-status-title">
-                      发现新版本 v{updateState.release.version}
+                      发现新版本 v{updateState.info.version}
                     </div>
-                    {updateState.release.publishedAt && (
+                    {updateState.info.date && (
                       <div className="update-status-sub">
-                        发布于 {new Date(updateState.release.publishedAt).toLocaleDateString("zh-CN")}
+                        发布于{" "}
+                        {new Date(updateState.info.date).toLocaleDateString("zh-CN")}
                       </div>
                     )}
-                    {updateState.release.notes && (
-                      <div className="update-notes">{updateState.release.notes}</div>
+                    {updateState.info.body && (
+                      <div className="update-notes">{updateState.info.body}</div>
                     )}
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onOpenUrl(updateState.release.htmlUrl)}
-                    >
-                      前往下载 ↗
-                    </button>
+                    {isWindowsPlatform() && (
+                      <div className="update-status-sub">
+                        下载完成后会自动退出并完成安装，随后自动重启应用。
+                      </div>
+                    )}
+                    <div className="update-actions">
+                      <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
+                        下载并安装
+                      </button>
+                      <button className="link-btn" onClick={onOpenReleases}>
+                        前往 Releases 查看 ↗
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "downloading" && (
+                  <div className="update-status new">
+                    <div className="update-status-title">
+                      {updateState.installing
+                        ? "正在安装更新…"
+                        : `正在下载 v${updateState.info.version}…`}
+                    </div>
+                    {!updateState.installing && (
+                      <>
+                        <div
+                          className="update-progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={
+                            downloadPercent(
+                              updateState.downloaded,
+                              updateState.total,
+                            ) ?? undefined
+                          }
+                        >
+                          <span
+                            style={{
+                              width: `${
+                                downloadPercent(
+                                  updateState.downloaded,
+                                  updateState.total,
+                                ) ?? 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                        <div className="update-status-sub">
+                          {formatDownloadProgress(
+                            updateState.downloaded,
+                            updateState.total,
+                          )}
+                        </div>
+                      </>
+                    )}
+                    <div className="update-status-sub">
+                      {isWindowsPlatform()
+                        ? "下载完成后将自动退出应用并安装，安装完成后会自动重启，请勿关闭窗口。"
+                        : "下载完成后会自动校验签名并安装，完成后由你决定何时重启。"}
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "ready" && (
+                  <div className="update-status ok">
+                    <div className="update-status-title">✓ 更新已安装，重启后生效</div>
+                    <div className="update-status-sub">
+                      v{updateState.info.version} 已替换当前版本，当前运行的仍是旧版本。
+                    </div>
+                    {confirmRelaunch ? (
+                      <div className="update-confirm">
+                        <div className="update-confirm-text">
+                          当前有 {taskCount} 本任务未导出，重启会丢失这些任务及页序、分话调整。仍要立即重启吗？
+                        </div>
+                        <div className="update-actions">
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setConfirmRelaunch(false)}
+                          >
+                            取消
+                          </button>
+                          <button className="btn btn-primary btn-sm" onClick={onRelaunch}>
+                            仍要重启
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="update-actions">
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => {
+                            if (taskCount > 0) setConfirmRelaunch(true);
+                            else onRelaunch();
+                          }}
+                        >
+                          立即重启
+                        </button>
+                        {taskCount > 0 && (
+                          <span className="update-status-sub">
+                            重启前会再次确认，避免丢失当前任务
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {updateState.status === "error" && (
                   <div className="update-status error">
-                    <div className="update-status-title">检查失败</div>
+                    <div className="update-status-title">
+                      {updateState.info ? "更新安装失败" : "检查失败"}
+                    </div>
                     <div className="update-status-sub">{updateState.message}</div>
-                    <button className="link-btn" onClick={onOpenReleases}>
-                      打开 Releases 页面 ↗
-                    </button>
+                    <div className="update-actions">
+                      {updateState.info && (
+                        <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
+                          重试下载安装
+                        </button>
+                      )}
+                      <button className="link-btn" onClick={onOpenReleases}>
+                        打开发布页手动下载 ↗
+                      </button>
+                    </div>
                   </div>
                 )}
 
                 <div className="update-privacy">
-                  仅在你点击「检查更新」时请求 GitHub API 查询版本信息；图片始终只在本地处理。
+                  启动时及点击「检查更新」时会访问 GitHub Releases 读取版本信息；下载的更新包由内置公钥校验签名后才安装，图片始终只在本地处理。
                 </div>
               </div>
             )}

@@ -1,3 +1,4 @@
+mod access;
 mod comicinfo;
 mod models;
 mod packer;
@@ -6,8 +7,80 @@ mod thumbnails;
 
 use models::{ComicTask, PackOptions, PackResult, PageImage};
 use serde::Serialize;
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, DragDropEvent, Manager, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+
+// 命令返回给前端的原生文件对话框结果。
+// 文件选择全部在 Rust 侧弹出：只有用户在系统对话框里真实选中的路径才会被登记到
+// 会话白名单并返回给 webview，前端无法自行伪造授权。
+
+/// 打开目录选择框；选中目录登记为可读根目录。输出目录类选择同样登记（用户已主动选中，风险可接受）。
+#[tauri::command]
+async fn pick_directory(app: AppHandle, title: Option<String>) -> Result<Option<String>, String> {
+    let mut builder = app.dialog().file();
+    if let Some(t) = title {
+        builder = builder.set_title(t);
+    }
+    let picked = builder.blocking_pick_folder();
+    match picked {
+        None => Ok(None),
+        Some(file_path) => {
+            let path = file_path
+                .into_path()
+                .map_err(|e| format!("无法解析所选目录：{e}"))?;
+            access::allow_root(&path)?;
+            Ok(Some(path.to_string_lossy().to_string()))
+        }
+    }
+}
+
+/// 打开图片多选框（仅图片扩展名）；选中的文件登记为可读文件。
+#[tauri::command]
+async fn pick_import_paths(app: AppHandle, title: Option<String>) -> Result<Vec<String>, String> {
+    let mut builder = app
+        .dialog()
+        .file()
+        .add_filter("漫画图片", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]);
+    if let Some(t) = title {
+        builder = builder.set_title(t);
+    }
+    let picked = builder.blocking_pick_files().unwrap_or_default();
+    let mut out = Vec::with_capacity(picked.len());
+    for file_path in picked {
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("无法解析所选图片：{e}"))?;
+        if path.is_dir() {
+            access::allow_root(&path)?;
+        } else {
+            access::allow_file(&path)?;
+        }
+        out.push(path.to_string_lossy().to_string());
+    }
+    Ok(out)
+}
+
+/// 打开保存对话框（仅 .cbz）；只返回路径，不登记为可读路径（后端另有输出扩展名校验）。
+#[tauri::command]
+async fn pick_save_path(app: AppHandle, default_name: String) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("保存 CBZ")
+        .set_file_name(default_name)
+        .add_filter("CBZ 漫画包", &["cbz"])
+        .blocking_save_file();
+    match picked {
+        None => Ok(None),
+        Some(file_path) => {
+            let path = file_path
+                .into_path()
+                .map_err(|e| format!("无法解析保存路径：{e}"))?;
+            Ok(Some(path.to_string_lossy().to_string()))
+        }
+    }
+}
 
 /// 拖拽路径分类结果：区分目录与可识别的图片文件。
 #[derive(Debug, Serialize)]
@@ -17,13 +90,16 @@ struct DropPaths {
 }
 
 /// 拖拽路径分类：供前端决定走「扫描文件夹」还是「创建任务」。
-/// 仅读取元数据做分类，不做扫描；实际扫描/收集时再由对应命令授权 asset 访问。
+/// 仅接受已由系统拖拽事件登记到会话白名单的路径，不会为未登记路径做磁盘探测。
 #[tauri::command]
 fn classify_drop_paths(paths: Vec<String>) -> DropPaths {
     let mut dirs = Vec::new();
     let mut images = Vec::new();
     for p in paths {
         let path = PathBuf::from(&p);
+        if access::ensure_authorized(&path).is_err() {
+            continue;
+        }
         if path.is_dir() {
             dirs.push(p);
         } else if path.is_file() && scanner::is_image_file(&path) {
@@ -34,10 +110,11 @@ fn classify_drop_paths(paths: Vec<String>) -> DropPaths {
 }
 
 /// 目录扫描入口：每个第一层子目录 = 一本；根目录散图另作一本。
-/// 成功后只放行用户所选目录的 asset 读取权限（用于缩略图 / 大图查看器）。
+/// 只接受已由原生对话框或拖拽事件登记的目录；成功后放行该目录的 asset 读取权限。
 #[tauri::command]
 fn scan_directory(app: AppHandle, path: String) -> Result<Vec<ComicTask>, String> {
     let root = PathBuf::from(&path);
+    access::ensure_authorized(&root)?;
     let tasks = scanner::scan_root(&root)?;
     if !tasks.is_empty() {
         app.asset_protocol_scope()
@@ -47,21 +124,25 @@ fn scan_directory(app: AppHandle, path: String) -> Result<Vec<ComicTask>, String
     Ok(tasks)
 }
 
-/// 收集选中的图片 / 文件夹（递归）为页列表；仅放行用户实际选择的路径。
+/// 收集选中的图片 / 文件夹（递归）为页列表；只接受已登记路径，并放行它们的 asset 读取权限。
 #[tauri::command]
 fn collect_pages(app: AppHandle, paths: Vec<String>) -> Result<Vec<PageImage>, String> {
     let bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    for p in &bufs {
+        access::ensure_authorized(p)?;
+    }
     let pages = scanner::collect_pages(&bufs)?;
     let scope = app.asset_protocol_scope();
     for p in &bufs {
-        let res = if p.is_dir() {
-            scope.allow_directory(p, true)
-        } else if p.is_file() {
-            scope.allow_file(p)
+        if p.is_dir() {
+            scope
+                .allow_directory(p, true)
+                .map_err(|e| format!("授权读取所选目录失败：{e}"))?;
         } else {
-            continue;
-        };
-        res.map_err(|e| format!("授权读取所选图片失败：{e}"))?;
+            scope
+                .allow_file(p)
+                .map_err(|e| format!("授权读取所选图片失败：{e}"))?;
+        }
     }
     Ok(pages)
 }
@@ -77,9 +158,13 @@ fn create_task(
 }
 
 /// 重命名单页图片文件（仅文件名主体，保留扩展名），返回更新后的页面信息。
+/// 仅允许重命名会话白名单内的文件，改名后同步白名单。
 #[tauri::command]
 fn rename_page(app: AppHandle, path: String, new_stem: String) -> Result<PageImage, String> {
-    let renamed = scanner::rename_page(&PathBuf::from(&path), &new_stem)?;
+    let src = PathBuf::from(&path);
+    let old_canon = access::ensure_authorized(&src)?;
+    let renamed = scanner::rename_page(&src, &new_stem)?;
+    access::replace_file(&old_canon, Path::new(&renamed.path))?;
     app.asset_protocol_scope()
         .allow_file(&renamed.path)
         .map_err(|e| format!("授权读取重命名后的图片失败：{e}"))?;
@@ -87,39 +172,66 @@ fn rename_page(app: AppHandle, path: String, new_stem: String) -> Result<PageIma
 }
 
 /// 按指定字段排序页面（filename / modified / created / size），仅重排列表不改文件。
+/// 排序需要读取文件元数据，因此先校验所有页面都在会话白名单内。
 #[tauri::command]
 fn sort_pages(
     pages: Vec<PageImage>,
     key: String,
     descending: bool,
 ) -> Result<Vec<PageImage>, String> {
+    access::ensure_pages_authorized(&pages)?;
     scanner::sort_pages(pages, &key, descending)
 }
 
-/// 打包单本为 CBZ。
+/// 校验打包输出路径：必须是 `.cbz` 文件，避免借保存对话框写入任意类型文件。
+fn ensure_cbz_output(path: &Path) -> Result<(), String> {
+    let ok = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("cbz"))
+        .unwrap_or(false);
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "输出文件必须以 .cbz 结尾：{}",
+            path.to_string_lossy()
+        ))
+    }
+}
+
+/// 打包单本为 CBZ。仅允许打包会话白名单内的页面。
 #[tauri::command]
 fn pack_cbz(
     task: ComicTask,
     options: PackOptions,
     output_path: String,
 ) -> Result<PackResult, String> {
-    packer::pack_task(&task, options, &PathBuf::from(output_path))
+    access::ensure_pages_authorized(&task.pages)?;
+    let out = PathBuf::from(&output_path);
+    ensure_cbz_output(&out)?;
+    packer::pack_task(&task, options, &out)
 }
 
-/// 批量打包：每本输出为 `输出目录/书名.cbz`。
+/// 批量打包：每本输出为 `输出目录/书名.cbz`。仅允许打包会话白名单内的页面。
 #[tauri::command]
 fn pack_batch(
     tasks: Vec<ComicTask>,
     options: PackOptions,
     output_dir: String,
 ) -> Result<Vec<PackResult>, String> {
+    for task in &tasks {
+        access::ensure_pages_authorized(&task.pages)?;
+    }
     packer::pack_batch(&tasks, options, &PathBuf::from(output_dir))
 }
 
 /// 获取（必要时生成）列表 / 网格缩略图，返回缓存文件路径。
-/// 解码与缩放放在阻塞线程池执行，避免大图解码阻塞主线程与界面。
+/// 解码与缩放放在阻塞线程池执行，避免大图解码阻塞主线程与界面；
+/// 仅允许对会话白名单内的图片生成缩略图，防止被当作任意图片读取通道。
 #[tauri::command]
 async fn get_thumbnail(app: AppHandle, path: String) -> Result<String, String> {
+    access::ensure_authorized(Path::new(&path))?;
     let dir = thumbnails::cache_dir(&app)?;
     let src = PathBuf::from(path);
     let out = tauri::async_runtime::spawn_blocking(move || {
@@ -160,12 +272,56 @@ async fn clear_thumb_cache(app: AppHandle) -> Result<u64, String> {
         .map_err(|e| format!("清理缓存任务执行失败：{e}"))?
 }
 
+/// 恢复、显示并聚焦主窗口（重复启动或 macOS 点击 Dock 图标时调用）。
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // 单实例必须最先注册：正式版再次启动时不再新开进程，而是聚焦已有窗口。
+    // 开发模式不启用，避免 `tauri dev` 与已安装的正式版互相拦截。
+    let builder = if cfg!(debug_assertions) {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            focus_main_window(app);
+        }))
+    };
+
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
+            // 拖入窗口的系统路径在 Rust 侧登记进白名单（进入与放下时都登记，
+            // 以便拖拽悬停预览也能被 classify_drop_paths 识别）；webview 只能消费该授权。
+            if let Some(window) = app.get_webview_window("main") {
+                window.on_window_event(|event| {
+                    if let WindowEvent::DragDrop(DragDropEvent::Enter { paths, .. })
+                    | WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event
+                    {
+                        for p in paths {
+                            let registered = if p.is_dir() {
+                                access::allow_root(p)
+                            } else {
+                                access::allow_file(p)
+                            };
+                            if let Err(e) = registered {
+                                eprintln!("登记拖入路径失败：{e}");
+                            }
+                        }
+                    }
+                });
+            }
+
             // 启动时准备缩略图缓存目录并放行 asset 读取（仅应用自己的缓存目录），
             // 同时后台跑一次容量淘汰，防止历史缓存超过上限。
             let handle = app.handle().clone();
@@ -181,6 +337,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            pick_directory,
+            pick_import_paths,
+            pick_save_path,
             scan_directory,
             collect_pages,
             classify_drop_paths,
@@ -193,8 +352,16 @@ pub fn run() {
             thumb_cache_stats,
             clear_thumb_cache
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|_app_handle, _event| {
+        // macOS：点击 Dock 图标（窗口被最小化或隐藏）时恢复并聚焦主窗口。
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            focus_main_window(_app_handle);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -202,7 +369,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// 拖拽分类：目录归入 dirs，仅图片文件归入 images；普通文件与不存在的路径都忽略。
+    /// 拖拽分类：只接受已登记路径；目录归入 dirs，仅图片文件归入 images；普通文件、未登记路径与不存在的路径都忽略。
     #[test]
     fn classify_drop_paths_separates_dirs_and_images() {
         let dir = std::env::temp_dir().join(format!("koma-classify-{}", std::process::id()));
@@ -214,12 +381,21 @@ mod tests {
         fs::write(&txt, b"x").unwrap();
         let missing = dir.join("missing.png");
 
-        let r = classify_drop_paths(vec![
+        let all = vec![
             dir.to_string_lossy().to_string(),
             img.to_string_lossy().to_string(),
             txt.to_string_lossy().to_string(),
             missing.to_string_lossy().to_string(),
-        ]);
+        ];
+
+        // 未登记（不是用户通过对话框或拖拽交给应用的路径）：一律不分类，也不暴露磁盘信息
+        let before = classify_drop_paths(all.clone());
+        assert!(before.dirs.is_empty());
+        assert!(before.images.is_empty());
+
+        // 模拟原生对话框 / 系统拖拽事件登记：目录递归放行其下文件
+        access::allow_root(&dir).unwrap();
+        let r = classify_drop_paths(all);
 
         assert_eq!(r.dirs, vec![dir.to_string_lossy().to_string()]);
         assert_eq!(r.images, vec![img.to_string_lossy().to_string()]);
