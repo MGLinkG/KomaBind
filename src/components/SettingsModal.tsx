@@ -130,7 +130,7 @@ export default function SettingsModal({
   onOpenRepo,
 }: SettingsModalProps) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
-  const [version, setVersion] = useState("0.1.2");
+  const [version, setVersion] = useState("0.1.3");
   const [confirmRelaunch, setConfirmRelaunch] = useState(false);
   const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
   const [clearingCache, setClearingCache] = useState(false);
