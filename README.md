@@ -1,6 +1,21 @@
-# KomaBind
+<div align="center">
 
-把散页漫画打包成 **CBZ** 的本地桌面工具（Windows / macOS），支持批量、页序调整与分话打包，供 Tachiyomi / Komga / Kavita 等阅读器导入。基于 Tauri 2 + Rust + React + TypeScript。
+<img src="./src-tauri/icons/KomaBind-logo.jpg" alt="KomaBind Logo" width="128" />
+
+<h1>KomaBind</h1>
+
+**把散页漫画，装订成一本。**
+
+把散页漫画打包成 **CBZ** 的本地桌面工具（Windows / macOS），支持批量、页序调整与分话打包，可直接导入 Tachiyomi / Komga / Kavita。
+
+[下载](https://github.com/MGLinkG/KomaBind/releases) · [使用说明](#使用) · [从源码构建](#从源码构建) · [安全](./SECURITY.md) · [贡献](./CONTRIBUTING.md)
+
+![release](https://img.shields.io/github/v/release/MGLinkG/KomaBind?label=release&color=7b75ff)
+![downloads](https://img.shields.io/github/downloads/MGLinkG/KomaBind/total?label=downloads&color=7b75ff)
+![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-7b75ff)
+![license](https://img.shields.io/badge/license-MIT-7b75ff)
+
+</div>
 
 ## 功能
 
