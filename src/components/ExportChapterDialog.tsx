@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useT } from "@/i18n";
 
 interface ExportChapterDialogProps {
   title: string;
@@ -29,6 +30,7 @@ export default function ExportChapterDialog({
   onCancel,
   onConfirm,
 }: ExportChapterDialogProps) {
+  const tr = useT();
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   const busyRef = useRef(busy);
@@ -64,8 +66,8 @@ export default function ExportChapterDialog({
             className="btn btn-icon btn-ghost"
             onClick={onCancel}
             disabled={busy}
-            title="关闭（Esc）"
-            aria-label="关闭"
+            title={tr("关闭（Esc）")}
+            aria-label={tr("关闭")}
           >
             ✕
           </button>
@@ -78,7 +80,7 @@ export default function ExportChapterDialog({
 
         <footer className="create-foot">
           <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>
-            取消
+            {tr("取消")}
           </button>
           <button
             className="btn btn-tonal"

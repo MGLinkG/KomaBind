@@ -19,6 +19,7 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { useT } from "@/i18n";
 import {
   chapterColorIndex,
   chapterRangeLabel,
@@ -92,6 +93,7 @@ function ChapterThumb({
   onSelect,
   shouldIgnoreClick,
 }: ChapterThumbProps) {
+  const t = useT();
   const src = useThumbnailSrc(page.path, page.crop);
   const [broken, setBroken] = useState(false);
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -133,8 +135,13 @@ function ChapterThumb({
       className={className}
       title={
         selectable
-          ? `${page.filename}（点击${selected ? "取消选择" : "选择"}，拖动可移动归属）`
-          : `${page.filename}（拖到其他话或未分组）`
+          ? t(
+              selected
+                ? "{{name}}（点击取消选择，拖动可移动归属）"
+                : "{{name}}（点击选择，拖动可移动归属）",
+              { name: page.filename },
+            )
+          : t("{{name}}（拖到其他话或未分组）", { name: page.filename })
       }
       onClick={(e) => handleClick(e.shiftKey)}
       onKeyDown={handleKeyDown}
@@ -201,6 +208,7 @@ function ChapterGroup({
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
 }) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(chapter.name);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -276,7 +284,7 @@ function ChapterGroup({
     <section
       ref={setDropRef}
       className={`chapter-group ch-${colorIndex}${dropClass}`}
-      aria-label={`话：${chapter.name}`}
+      aria-label={t("话：{{name}}", { name: chapter.name })}
     >
       <header className="chapter-group-head">
         <span className="cg-dot" aria-hidden="true" />
@@ -288,14 +296,14 @@ function ChapterGroup({
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={onKeyDown}
-            aria-label="话名"
+            aria-label={t("话名")}
           />
         ) : (
           <span className="cg-name" title={chapter.name}>
             {chapter.name}
           </span>
         )}
-        <span className="cg-count">{groupPages.length} 页</span>
+        <span className="cg-count">{t("{{n}} 页", { n: groupPages.length })}</span>
         <span className="cg-range">{chapterRangeLabel(task.pages, chapter)}</span>
         {showDropHint && (
           <span className={`cg-drop-hint${dropInfo.noop ? " noop" : ""}`} role="status">
@@ -308,17 +316,19 @@ function ChapterGroup({
           className="btn btn-tonal btn-sm"
           onClick={() => onExportChapter(chapter.id)}
           disabled={actionsDisabled || groupPages.length === 0}
-          title={`导出为「${task.title}-${chapter.name}.cbz」`}
+          title={t("导出为「{{name}}.cbz」", {
+            name: `${task.title}-${chapter.name}`,
+          })}
         >
-          导出本话
+          {t("导出本话")}
         </button>
         <button
           type="button"
           className="btn btn-icon btn-ghost"
           onClick={startRename}
           disabled={actionsDisabled}
-          title="重命名话"
-          aria-label={`重命名 ${chapter.name}`}
+          title={t("重命名话")}
+          aria-label={t("重命名 {{name}}", { name: chapter.name })}
         >
           <PencilIcon size={14} />
         </button>
@@ -327,14 +337,14 @@ function ChapterGroup({
           className="btn btn-icon btn-ghost cg-del"
           onClick={() => onRemoveChapter(chapter.id)}
           disabled={actionsDisabled}
-          title="删除此话（页面保留为未分组）"
-          aria-label={`删除 ${chapter.name}`}
+          title={t("删除此话（页面保留为未分组）")}
+          aria-label={t("删除 {{name}}", { name: chapter.name })}
         >
           <TrashIcon size={14} />
         </button>
       </header>
       {groupPages.length === 0 ? (
-        <div className="cg-empty">这一话没有页面</div>
+        <div className="cg-empty">{t("这一话没有页面")}</div>
       ) : (
         <div className="cg-thumbs">
           {groupPages.map((page) => (
@@ -378,6 +388,7 @@ function UnassignedGroup({
   onSelect: (path: string, shiftKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
 }) {
+  const t = useT();
   const dropTarget = useMemo<ChapterMoveTarget>(() => ({ type: "unassigned" }), []);
   const { setNodeRef, isOver } = useDroppable({
     id: UNASSIGNED_DROP_ID,
@@ -390,13 +401,13 @@ function UnassignedGroup({
     <section
       ref={setNodeRef}
       className={`chapter-group unassigned${pages.length === 0 ? " is-empty" : ""}${dropClass}`}
-      aria-label="未分组页面"
+      aria-label={t("未分组页面")}
     >
       <header className="chapter-group-head">
         <span className="cg-dot" aria-hidden="true" />
-        <span className="cg-name">未分组</span>
-        <span className="cg-count">{pages.length} 页</span>
-        <span className="cg-range">不会被「导出全部话」打包</span>
+        <span className="cg-name">{t("未分组")}</span>
+        <span className="cg-count">{t("{{n}} 页", { n: pages.length })}</span>
+        <span className="cg-range">{t("不会被「导出全部话」打包")}</span>
         {showDropHint && (
           <span className={`cg-drop-hint${dropInfo.noop ? " noop" : ""}`} role="status">
             {dropInfo.text}
@@ -405,7 +416,9 @@ function UnassignedGroup({
         <span className="cg-spacer" />
       </header>
       {pages.length === 0 ? (
-        <div className="cg-empty">暂无未分组页面，可将页面拖到此处移出话</div>
+        <div className="cg-empty">
+          {t("暂无未分组页面，可将页面拖到此处移出话")}
+        </div>
       ) : (
         <div className="cg-thumbs">
           {pages.map((page) => (
@@ -449,14 +462,17 @@ function SingleDragPreview({ page, label }: { page: PageImage; label: string }) 
 
 /** 拖拽浮层：单页显示缩略图，多页显示「N 页」汇总。 */
 function DragPreview({ state }: { state: DragState }) {
+  const t = useT();
   if (state.count > 1 || !state.page) {
     return (
       <div className="cg-drag-overlay">
         <div className="cg-drag-overlay-multi">
           <b>{state.count}</b>
-          <span>页</span>
+          <span>{t("页")}</span>
         </div>
-        <span className="cg-drag-overlay-name">松开移入目标话或未分组</span>
+        <span className="cg-drag-overlay-name">
+          {t("松开移入目标话或未分组")}
+        </span>
       </div>
     );
   }
@@ -477,6 +493,7 @@ export default function ChapterView({
   onExportAllChapters,
   onStartSelect,
 }: ChapterViewProps) {
+  const t = useT();
   const { pages, chapters } = task;
   const selecting = selectMode && pages.length > 0;
 
@@ -617,7 +634,7 @@ export default function ChapterView({
       const noop = dragState.paths.every((p) => !ownerByPath.has(p));
       return {
         noop,
-        text: noop ? "已在未分组，松开无变化" : "松开移出话 · 变为未分组",
+        text: noop ? t("已在未分组，松开无变化") : t("松开移出话 · 变为未分组"),
       };
     }
     if (overId.startsWith(CHAPTER_DROP_PREFIX)) {
@@ -628,12 +645,12 @@ export default function ChapterView({
       return {
         noop,
         text: noop
-          ? `已在「${chapter.name}」，松开无变化`
-          : `松开移入「${chapter.name}」`,
+          ? t("已在「{{name}}」，松开无变化", { name: chapter.name })
+          : t("松开移入「{{name}}」", { name: chapter.name }),
       };
     }
     return null;
-  }, [dragState, overId, ownerByPath, chapters]);
+  }, [dragState, overId, ownerByPath, chapters, t]);
 
   const dragPaths = useMemo(
     () => new Set(dragState?.paths ?? []),
@@ -644,11 +661,15 @@ export default function ChapterView({
     <div className="chapter-view">
       <div className="chapter-view-head">
         <div className="cv-summary">
-          <span className="cv-title">分话打包</span>
+          <span className="cv-title">{t("分话打包")}</span>
           <span className="cv-meta">
             {chapters.length > 0
-              ? `共 ${chapters.length} 话 · ${assignedCount} 页已分话 · ${unassigned.length} 页未分组`
-              : `共 ${pages.length} 页，尚未分话`}
+              ? t("共 {{chapters}} 话 · {{assigned}} 页已分话 · {{pages}} 页未分组", {
+                  chapters: chapters.length,
+                  assigned: assignedCount,
+                  pages: unassigned.length,
+                })
+              : t("共 {{n}} 页，尚未分话", { n: pages.length })}
           </span>
         </div>
         {!selecting && (
@@ -658,18 +679,20 @@ export default function ChapterView({
               className="btn btn-ghost btn-sm"
               onClick={onStartSelect}
               disabled={busy || pages.length === 0}
-              title="在当前视图勾选页面打包为 1 话，也可直接拖动缩略图调整归属"
+              title={t(
+                "在当前视图勾选页面打包为 1 话，也可直接拖动缩略图调整归属",
+              )}
             >
-              选择分话
+              {t("选择分话")}
             </button>
             <button
               type="button"
               className="btn btn-primary btn-sm"
               onClick={onExportAllChapters}
               disabled={busy || chapters.length === 0}
-              title="每个话导出为一个 CBZ；未分组的页面不会被包含"
+              title={t("每个话导出为一个 CBZ；未分组的页面不会被包含")}
             >
-              导出全部话
+              {t("导出全部话")}
             </button>
           </div>
         )}
@@ -686,11 +709,13 @@ export default function ChapterView({
         <div className="chapter-view-body">
           {!selecting && chapters.length === 0 && (
             <div className="cv-empty">
-              <div className="cv-empty-title">还没有分话</div>
+              <div className="cv-empty-title">{t("还没有分话")}</div>
               <div className="cv-empty-desc">
-                点击「选择分话」勾选若干页后点「完成」或「打包为 1 话」。
-                也可以直接把缩略图拖到其他话或「未分组」调整归属。
-                每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。
+                {t("点击「选择分话」勾选若干页后点「完成」或「打包为 1 话」。")}
+                {t("也可以直接把缩略图拖到其他话或「未分组」调整归属。")}
+                {t(
+                  "每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
+                )}
               </div>
               <button
                 type="button"
@@ -698,7 +723,7 @@ export default function ChapterView({
                 onClick={onStartSelect}
                 disabled={busy || pages.length === 0}
               >
-                选择分话
+                {t("选择分话")}
               </button>
             </div>
           )}

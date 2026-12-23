@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT, type TKey } from "@/i18n";
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon } from "./Icons";
 
 export type SortKey = "filename" | "modified" | "created" | "size" | "original";
@@ -49,12 +50,15 @@ export default function SortMenu({
   onSelect,
   onToggleDir,
 }: SortMenuProps) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const current = SORT_OPTIONS.find((o) => o.key === value.key) ?? SORT_OPTIONS[0];
   const DirIcon = value.dir === "asc" ? ArrowUpIcon : ArrowDownIcon;
   const dirTip =
-    value.dir === "asc" ? "当前正序，点击切换为倒序" : "当前倒序，点击切换为正序";
+    value.dir === "asc"
+      ? tr("当前正序，点击切换为倒序")
+      : tr("当前倒序，点击切换为正序");
 
   // 点击外部 / Esc 关闭菜单
   useEffect(() => {
@@ -77,7 +81,7 @@ export default function SortMenu({
 
   return (
     <div className={`sort-menu ${open ? "open" : ""}`} ref={rootRef}>
-      <div className="sort-capsule" role="group" aria-label="排序方式与方向">
+      <div className="sort-capsule" role="group" aria-label={tr("排序方式与方向")}>
         <button
           type="button"
           className="sort-field-btn"
@@ -85,9 +89,9 @@ export default function SortMenu({
           onClick={() => setOpen((v) => !v)}
           aria-haspopup="listbox"
           aria-expanded={open}
-          title="选择排序字段"
+          title={tr("选择排序字段")}
         >
-          <span className="sort-field-label">{current.label}</span>
+          <span className="sort-field-label">{tr(current.label as TKey)}</span>
           <ChevronDownIcon size={12} />
         </button>
         <span className="sort-divider" aria-hidden="true" />
@@ -107,7 +111,7 @@ export default function SortMenu({
       </div>
 
       {open && (
-        <div className="sort-pop" role="listbox" aria-label="排序字段">
+        <div className="sort-pop" role="listbox" aria-label={tr("排序字段")}>
           {SORT_OPTIONS.map((o) => {
             const active = o.key === value.key;
             return (
@@ -123,8 +127,8 @@ export default function SortMenu({
                 }}
               >
                 <span className="sort-item-main">
-                  <span className="sort-item-label">{o.label}</span>
-                  {o.hint && <span className="sort-item-hint">{o.hint}</span>}
+                  <span className="sort-item-label">{tr(o.label as TKey)}</span>
+                  {o.hint && <span className="sort-item-hint">{tr(o.hint as TKey)}</span>}
                 </span>
                 {active && <CheckIcon size={13} />}
               </button>

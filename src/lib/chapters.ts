@@ -1,4 +1,5 @@
 import { sanitizeFilename } from "./filename";
+import { getLanguage, translate as tr } from "@/i18n";
 import type { Chapter, ComicTask, PageImage } from "@/types";
 
 /** 话徽标可选颜色档数（与 tokens.css 的 --ch-0..--ch-5 对应）。 */
@@ -54,14 +55,20 @@ export function parseChapterNumber(raw: string): number | null {
   return null;
 }
 
-/** 从话名「第 X 话」中解析序号；不符合格式返回 null。 */
+/** 从话名「第 X 话」或「Chapter N」中解析序号；不符合格式返回 null。 */
 export function chapterNumberFromName(name: string): number | null {
-  const m = name.trim().match(/^第\s*(.+?)\s*话$/);
-  if (!m) return null;
-  return parseChapterNumber(m[1]);
+  const s = name.trim();
+  const m = s.match(/^第\s*(.+?)\s*话$/);
+  if (m) return parseChapterNumber(m[1]);
+  const en = s.match(/^chapter\s+(\d{1,4})$/i);
+  if (en) {
+    const n = Number(en[1]);
+    return n > 0 ? n : null;
+  }
+  return null;
 }
 
-/** 默认话名：取已有「第 X 话」最大序号 + 1，格式为中文数字（第一话、第二话…）。 */
+/** 默认话名：取已有话最大序号 + 1；中文为「第一话…」，英文界面为「Chapter N」。 */
 export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
   let max = 0;
   for (const c of chapters) {
@@ -69,7 +76,7 @@ export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
     if (n !== null && n > max) max = n;
   }
   const next = Math.max(max, chapters.length) + 1;
-  return `第${toChineseNumber(next)}话`;
+  return getLanguage() === "en" ? `Chapter ${next}` : `第${toChineseNumber(next)}话`;
 }
 
 /** 生成话的唯一 id。 */
@@ -114,12 +121,14 @@ export function chapterRangeLabel(
   chapter: Pick<Chapter, "paths">,
 ): string {
   const idx = chapterPageIndexes(pages, chapter);
-  if (idx.length === 0) return "0 页";
-  if (idx.length === 1) return `第 ${idx[0] + 1} 页`;
+  if (idx.length === 0) return tr("0 页");
+  if (idx.length === 1) return tr("第 {{n}} 页", { n: idx[0] + 1 });
   const first = idx[0];
   const last = idx[idx.length - 1];
-  if (last - first + 1 === idx.length) return `第 ${first + 1}–${last + 1} 页`;
-  return `共 ${idx.length} 页（不连续）`;
+  if (last - first + 1 === idx.length) {
+    return tr("第 {{a}}–{{b}} 页", { a: first + 1, b: last + 1 });
+  }
+  return tr("共 {{n}} 页（不连续）", { n: idx.length });
 }
 
 /**
@@ -216,9 +225,9 @@ export function buildChapterTask(task: ComicTask, chapter: Chapter): ComicTask |
   };
 }
 
-/** 未分组页另存导出的文件名主干：`书名-未分组`。 */
+/** 未分组页另存导出的文件名主干：`书名-未分组`（标签随界面语言）。 */
 export function unassignedFileStem(bookTitle: string): string {
-  return sanitizeFilename(`${bookTitle}-未分组`);
+  return sanitizeFilename(`${bookTitle}-${tr("未分组")}`);
 }
 
 /**
@@ -231,7 +240,7 @@ export function buildUnassignedTask(task: ComicTask): ComicTask | null {
   return {
     ...task,
     id: `${task.id}::unassigned`,
-    title: `${task.title}-未分组`,
+    title: `${task.title}-${tr("未分组")}`,
     pages,
     chapters: [],
   };

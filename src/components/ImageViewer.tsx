@@ -19,6 +19,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "./Icons";
+import { useT } from "@/i18n";
 import {
   CROP_ASPECTS,
   MIN_CROP_PX,
@@ -97,6 +98,7 @@ export default function ImageViewer({
   chapterName,
   selectedCount = 0,
 }: ImageViewerProps) {
+  const t = useT();
   const page = pages[index];
   const pagePath = page?.path ?? "";
   const pageCrop = page?.crop;
@@ -146,19 +148,29 @@ export default function ImageViewer({
   // 裁剪应用范围选项：随当前页所属分话与勾选数量动态变化
   const scopeOptions = useMemo(() => {
     const opts: { id: CropScope; label: string }[] = [
-      { id: "page", label: "仅当前页" },
+      { id: "page", label: t("仅当前页") },
     ];
-    if (chapterName) opts.push({ id: "chapter", label: `本话「${chapterName}」` });
-    if (selectedCount > 0) opts.push({ id: "selected", label: `已选 ${selectedCount} 页` });
-    opts.push({ id: "all", label: `全部 ${pages.length} 页` });
+    if (chapterName) {
+      opts.push({
+        id: "chapter",
+        label: t("本话「{{name}}」", { name: chapterName }),
+      });
+    }
+    if (selectedCount > 0) {
+      opts.push({
+        id: "selected",
+        label: t("已选 {{count}} 页", { count: selectedCount }),
+      });
+    }
+    opts.push({ id: "all", label: t("全部 {{n}} 页", { n: pages.length }) });
     return opts;
-  }, [chapterName, selectedCount, pages.length]);
+  }, [chapterName, selectedCount, pages.length, t]);
   // 已选范围失效时（如切页后不属于某话）回退到「仅当前页」
   const effectiveScope: CropScope = scopeOptions.some((o) => o.id === scope)
     ? scope
     : "page";
   const currentScopeLabel =
-    scopeOptions.find((o) => o.id === effectiveScope)?.label ?? "仅当前页";
+    scopeOptions.find((o) => o.id === effectiveScope)?.label ?? t("仅当前页");
 
   // 已应用的裁剪区域 → 显示像素尺寸（非破坏性裁剪生效时）
   const cropPx = useMemo(
@@ -556,7 +568,7 @@ export default function ImageViewer({
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="图片查看器"
+      aria-label={t("图片查看器")}
     >
       <div className="viewer-backdrop" onClick={onClose} />
 
@@ -571,13 +583,13 @@ export default function ImageViewer({
         onPointerCancel={endDrag}
         onClick={onCanvasClick}
       >
-        {loading && <div className="viewer-status">加载中…</div>}
+        {loading && <div className="viewer-status">{t("加载中…")}</div>}
         {error ? (
           <div className="viewer-error">
             <div className="ve-icon" aria-hidden="true">
               !
             </div>
-            <div>无法加载图片</div>
+            <div>{t("无法加载图片")}</div>
             <div className="ve-name">{page.filename}</div>
           </div>
         ) : mode === "crop" && dims ? (
@@ -689,12 +701,20 @@ export default function ImageViewer({
       {/* 顶部工具栏：浏览模式 / 裁剪模式 */}
       <div className="viewer-top">
         {mode === "crop" ? (
-          <div className="viewer-toolbar crop-toolbar" role="toolbar" aria-label="裁剪操作">
+          <div
+            className="viewer-toolbar crop-toolbar"
+            role="toolbar"
+            aria-label={t("裁剪操作")}
+          >
             <span className="crop-toolbar-title">
               <CropIcon size={14} />
-              裁剪
+              {t("裁剪")}
             </span>
-            <div className="crop-ratios" role="group" aria-label="裁剪比例">
+            <div
+              className="crop-ratios"
+              role="group"
+              aria-label={t("裁剪比例")}
+            >
               {CROP_ASPECTS.map((a) => (
                 <button
                   key={a.id}
@@ -702,10 +722,14 @@ export default function ImageViewer({
                     aspectId === a.id ? "active" : ""
                   }`}
                   onClick={() => selectAspect(a.id)}
-                  title={a.ratio === null ? "自由比例" : `锁定比例 ${a.label}`}
+                  title={
+                    a.ratio === null
+                      ? t("自由比例")
+                      : t("锁定比例 {{label}}", { label: a.label })
+                  }
                   aria-pressed={aspectId === a.id}
                 >
-                  {a.label}
+                  {a.ratio === null ? t("自由") : a.label}
                 </button>
               ))}
             </div>
@@ -713,20 +737,20 @@ export default function ImageViewer({
             <button
               className="viewer-btn viewer-text-btn"
               onClick={resetDraft}
-              title="恢复到已应用的裁剪区域"
+              title={t("恢复到已应用的裁剪区域")}
             >
-              重置
+              {t("重置")}
             </button>
             <button
               className="viewer-btn viewer-text-btn"
               onClick={cancelCrop}
-              title="取消本次裁剪（Esc）"
+              title={t("取消本次裁剪（Esc）")}
             >
-              取消
+              {t("取消")}
             </button>
             <span className="viewer-tb-sep" />
             <div className="crop-scope">
-              <span className="crop-scope-label">应用到</span>
+              <span className="crop-scope-label">{t("应用到")}</span>
               <div className="crop-scope-menu" ref={scopeRef}>
                 <button
                   type="button"
@@ -734,7 +758,7 @@ export default function ImageViewer({
                   onClick={() => setScopeOpen((v) => !v)}
                   aria-haspopup="listbox"
                   aria-expanded={scopeOpen}
-                  title="批量按相同相对区域应用到其他页面"
+                  title={t("批量按相同相对区域应用到其他页面")}
                 >
                   <span className="crop-scope-btn-label">{currentScopeLabel}</span>
                   <ChevronDownIcon size={12} />
@@ -743,7 +767,7 @@ export default function ImageViewer({
                   <div
                     className="crop-scope-pop"
                     role="listbox"
-                    aria-label="裁剪应用范围"
+                    aria-label={t("裁剪应用范围")}
                   >
                     {scopeOptions.map((o) => {
                       const active = o.id === effectiveScope;
@@ -771,31 +795,35 @@ export default function ImageViewer({
             <button
               className="crop-apply-btn"
               onClick={applyCrop}
-              title="应用裁剪（Enter）"
+              title={t("应用裁剪（Enter）")}
             >
-              应用
+              {t("应用")}
             </button>
           </div>
         ) : (
-          <div className="viewer-toolbar" role="toolbar" aria-label="图片操作">
+          <div
+            className="viewer-toolbar"
+            role="toolbar"
+            aria-label={t("图片操作")}
+          >
             <button
               className="viewer-btn"
               onClick={zoomOut}
               disabled={!viewDims || loading}
-              title="缩小（-）"
-              aria-label="缩小"
+              title={t("缩小（-）")}
+              aria-label={t("缩小")}
             >
               <ZoomOutIcon size={16} />
             </button>
-            <span className="viewer-zoom-label" title="当前缩放比例">
+            <span className="viewer-zoom-label" title={t("当前缩放比例")}>
               {zoomPct}%
             </span>
             <button
               className="viewer-btn"
               onClick={zoomIn}
               disabled={!viewDims || loading}
-              title="放大（+）"
-              aria-label="放大"
+              title={t("放大（+）")}
+              aria-label={t("放大")}
             >
               <ZoomInIcon size={16} />
             </button>
@@ -804,15 +832,15 @@ export default function ImageViewer({
               className={`viewer-btn viewer-text-btn ${zoom === null ? "active" : ""}`}
               onClick={fitToWindow}
               disabled={!viewDims}
-              title="适应窗口（0）"
+              title={t("适应窗口（0）")}
             >
-              适应
+              {t("适应")}
             </button>
             <button
               className={`viewer-btn viewer-text-btn ${zoom === 1 ? "active" : ""}`}
               onClick={actualSize}
               disabled={!viewDims}
-              title="原始大小 1:1（1）"
+              title={t("原始大小 1:1（1）")}
             >
               1:1
             </button>
@@ -823,8 +851,12 @@ export default function ImageViewer({
                   className="viewer-btn viewer-crop-btn"
                   onClick={enterCrop}
                   disabled={!canCropNow}
-                  title={isGif ? "GIF 动图暂不支持裁剪" : "裁剪当前页（非破坏性，不改原图）"}
-                  aria-label="裁剪当前页"
+                  title={
+                    isGif
+                      ? t("GIF 动图暂不支持裁剪")
+                      : t("裁剪当前页（非破坏性，不改原图）")
+                  }
+                  aria-label={t("裁剪当前页")}
                 >
                   <CropIcon size={16} />
                 </button>
@@ -834,8 +866,8 @@ export default function ImageViewer({
             <button
               className="viewer-btn viewer-danger"
               onClick={() => onRemove(index)}
-              title="删除当前页（可在提示条撤销）"
-              aria-label="删除当前页"
+              title={t("删除当前页（可在提示条撤销）")}
+              aria-label={t("删除当前页")}
             >
               <TrashIcon size={15} />
             </button>
@@ -843,8 +875,8 @@ export default function ImageViewer({
             <button
               className="viewer-btn"
               onClick={onClose}
-              title="关闭（Esc）"
-              aria-label="关闭"
+              title={t("关闭（Esc）")}
+              aria-label={t("关闭")}
             >
               <CloseIcon size={16} />
             </button>
@@ -859,8 +891,8 @@ export default function ImageViewer({
             className="viewer-nav prev"
             onClick={() => onIndexChange(index - 1)}
             disabled={index <= 0}
-            title="上一张（←）"
-            aria-label="上一张"
+            title={t("上一张（←）")}
+            aria-label={t("上一张")}
           >
             <ChevronLeftIcon size={22} />
           </button>
@@ -868,8 +900,8 @@ export default function ImageViewer({
             className="viewer-nav next"
             onClick={() => onIndexChange(index + 1)}
             disabled={index >= pages.length - 1}
-            title="下一张（→）"
-            aria-label="下一张"
+            title={t("下一张（→）")}
+            aria-label={t("下一张")}
           >
             <ChevronRightIcon size={22} />
           </button>
@@ -896,12 +928,12 @@ export default function ImageViewer({
         {mode === "view" && cropPx && (
           <>
             <span className="vi-sep">·</span>
-            <span className="vi-crop-tag">已裁剪</span>
+            <span className="vi-crop-tag">{t("已裁剪")}</span>
           </>
         )}
         <span className="vi-sep">·</span>
         <span className="vi-zoom">
-          {mode === "crop" ? "拖动调整选区" : `${displayZoomPct}%`}
+          {mode === "crop" ? t("拖动调整选区") : `${displayZoomPct}%`}
         </span>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/i18n";
 
 /** 命名弹窗所需的预览信息（由已扫描的页面与默认名推导）。 */
 export interface CreatePreview {
@@ -24,6 +25,7 @@ export function CreateSourceDialog({
   onPickFolder,
   onPickImages,
 }: SourceDialogProps) {
+  const tr = useT();
   const firstRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -56,20 +58,22 @@ export function CreateSourceDialog({
       >
         <header className="create-head">
           <div className="create-title" id="create-source-title">
-            创建任务
+            {tr("创建任务")}
           </div>
           <button
             className="btn btn-icon btn-ghost"
             onClick={onClose}
-            title="关闭（Esc）"
-            aria-label="关闭"
+            title={tr("关闭（Esc）")}
+            aria-label={tr("关闭")}
           >
             ✕
           </button>
         </header>
 
         <div className="create-body">
-          <div className="create-desc">选择图片来源，将合并为一个漫画任务：</div>
+          <div className="create-desc">
+            {tr("选择图片来源，将合并为一个漫画任务：")}
+          </div>
           <div className="create-options">
             <button ref={firstRef} className="create-option" onClick={onPickFolder}>
               <span className="co-icon" aria-hidden="true">
@@ -87,9 +91,11 @@ export function CreateSourceDialog({
                 </svg>
               </span>
               <span className="co-text">
-                <span className="co-title">选择文件夹</span>
+                <span className="co-title">{tr("选择文件夹")}</span>
                 <span className="co-desc">
-                  递归读取文件夹内全部图片（自然排序），合并为一本；默认任务名取文件夹名称
+                  {tr(
+                    "递归读取文件夹内全部图片（自然排序），合并为一本；默认任务名取文件夹名称",
+                  )}
                 </span>
               </span>
             </button>
@@ -112,9 +118,9 @@ export function CreateSourceDialog({
                 </svg>
               </span>
               <span className="co-text">
-                <span className="co-title">选择图片</span>
+                <span className="co-title">{tr("选择图片")}</span>
                 <span className="co-desc">
-                  可多选图片文件，按自然排序合并；默认任务名取第一张图片的名称
+                  {tr("可多选图片文件，按自然排序合并；默认任务名取第一张图片的名称")}
                 </span>
               </span>
             </button>
@@ -123,7 +129,7 @@ export function CreateSourceDialog({
 
         <footer className="create-foot">
           <button className="btn btn-ghost" onClick={onClose}>
-            取消
+            {tr("取消")}
           </button>
         </footer>
       </div>
@@ -145,6 +151,7 @@ export function TaskNameDialog({
   onCancel,
   onConfirm,
 }: TaskNameDialogProps) {
+  const tr = useT();
   const [draft, setDraft] = useState(preview.defaultTitle);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(onCancel);
@@ -187,14 +194,14 @@ export function TaskNameDialog({
       >
         <header className="create-head">
           <div className="create-title" id="create-name-title">
-            创建任务
+            {tr("创建任务")}
           </div>
           <button
             className="btn btn-icon btn-ghost"
             onClick={onCancel}
             disabled={busy}
-            title="关闭（Esc）"
-            aria-label="关闭"
+            title={tr("关闭（Esc）")}
+            aria-label={tr("关闭")}
           >
             ✕
           </button>
@@ -205,11 +212,13 @@ export function TaskNameDialog({
             <span className="cp-source" title={preview.sourceLabel}>
               {preview.sourceLabel}
             </span>
-            <span className="cp-pages">共 {preview.pageCount} 页</span>
+            <span className="cp-pages">{tr("共 {{n}} 页", { n: preview.pageCount })}</span>
           </div>
 
           <div className="field">
-            <label htmlFor="create-task-name">任务名（同时作为导出 CBZ 的文件名）</label>
+            <label htmlFor="create-task-name">
+              {tr("任务名（同时作为导出 CBZ 的文件名）")}
+            </label>
             <input
               id="create-task-name"
               ref={inputRef}
@@ -228,16 +237,18 @@ export function TaskNameDialog({
           </div>
 
           <div className="create-hint">
-            默认取{preview.nameHint}，可修改；创建后仍可在任务列表中双击任务名再次修改。
+            {tr("默认取{{hint}}，可修改；创建后仍可在任务列表中双击任务名再次修改。", {
+              hint: preview.nameHint,
+            })}
           </div>
         </div>
 
         <footer className="create-foot">
           <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>
-            取消
+            {tr("取消")}
           </button>
           <button className="btn btn-primary" onClick={submit} disabled={busy || !trimmed}>
-            {busy ? "创建中…" : "创建任务"}
+            {busy ? tr("创建中…") : tr("创建任务")}
           </button>
         </footer>
       </div>

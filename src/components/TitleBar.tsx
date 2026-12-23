@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow, type Window } from "@tauri-apps/api/window";
+import { useT } from "@/i18n";
 import { CloseIcon } from "./Icons";
 
 /** 是否 macOS：macOS 保留原生交通灯（Overlay 透明标题栏），其他平台使用自绘窗口按钮。 */
@@ -50,6 +51,7 @@ function RestoreIcon() {
  * 整条标题栏为拖拽区域（双击切换最大化）。
  */
 export default function TitleBar() {
+  const t = useT();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -107,8 +109,8 @@ export default function TitleBar() {
             type="button"
             className="titlebar-btn"
             onClick={minimize}
-            aria-label="最小化"
-            title="最小化"
+            aria-label={t("最小化")}
+            title={t("最小化")}
           >
             <MinimizeIcon />
           </button>
@@ -116,8 +118,8 @@ export default function TitleBar() {
             type="button"
             className="titlebar-btn"
             onClick={toggleMaximize}
-            aria-label={maximized ? "还原" : "最大化"}
-            title={maximized ? "还原" : "最大化"}
+            aria-label={maximized ? t("还原") : t("最大化")}
+            title={maximized ? t("还原") : t("最大化")}
           >
             {maximized ? <RestoreIcon /> : <MaximizeIcon />}
           </button>
@@ -125,8 +127,8 @@ export default function TitleBar() {
             type="button"
             className="titlebar-btn close"
             onClick={close}
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t("关闭")}
+            title={t("关闭")}
           >
             <CloseIcon size={13} />
           </button>

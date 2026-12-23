@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Trans } from "react-i18next";
 import PageList, { type ChapterBadge, type PageViewMode } from "./PageList";
+import { useT } from "@/i18n";
 import ChapterView from "./ChapterView";
 import SettingsDrawer from "./SettingsDrawer";
 import SortMenu, { type SortKey, type SortState } from "./SortMenu";
@@ -60,6 +62,7 @@ interface TaskEditorProps {
 
 /** 工具条上的缩略图预热进度：仅在预热进行中显示，全部完成自动隐藏。 */
 function PrewarmIndicator() {
+  const t = useT();
   const progress = usePrewarmProgress();
   if (!progress.running || progress.total === 0) return null;
   return (
@@ -67,10 +70,16 @@ function PrewarmIndicator() {
       className="fb-prewarm"
       role="status"
       aria-live="polite"
-      title={`正在准备全部缩略图（${progress.done}/${progress.total}），完成后滚动即可直接浏览`}
+      title={t("正在准备全部缩略图（{{done}}/{{total}}），完成后滚动即可直接浏览", {
+        done: progress.done,
+        total: progress.total,
+      })}
     >
       <span className="fb-prewarm-spin" aria-hidden="true" />
-      准备缩略图 {progress.done}/{progress.total}
+      {t("准备缩略图 {{done}}/{{total}}", {
+        done: progress.done,
+        total: progress.total,
+      })}
     </span>
   );
 }
@@ -94,6 +103,7 @@ function ChapterNameDialog({
   onCancel: () => void;
   onConfirm: (name: string, exportNow: boolean) => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState(defaultName);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef(onCancel);
@@ -134,14 +144,14 @@ function ChapterNameDialog({
       >
         <header className="create-head">
           <div className="create-title" id="chapter-dialog-title">
-            打包为 1 话
+            {t("打包为 1 话")}
           </div>
           <button
             className="btn btn-icon btn-ghost"
             onClick={onCancel}
             disabled={busy}
-            title="关闭（Esc）"
-            aria-label="关闭"
+            title={t("关闭（Esc）")}
+            aria-label={t("关闭")}
           >
             ✕
           </button>
@@ -149,14 +159,18 @@ function ChapterNameDialog({
 
         <div className="create-body">
           <div className="create-preview">
-            <span className="cp-source">已选 {pageCount} 页</span>
+            <span className="cp-source">
+              {t("已选 {{count}} 页", { count: pageCount })}
+            </span>
             <span className="cp-pages" title={fileName}>
               {fileName}
             </span>
           </div>
 
           <div className="field">
-            <label htmlFor="chapter-name">话名（导出文件为「书名-话名.cbz」）</label>
+            <label htmlFor="chapter-name">
+              {t("话名（导出文件为「书名-话名.cbz」）")}
+            </label>
             <input
               id="chapter-name"
               ref={inputRef}
@@ -176,42 +190,47 @@ function ChapterNameDialog({
 
           {impacts.length > 0 && (
             <div className="chapter-impact" role="note">
-              选中的页面中有{" "}
+              {t("选中页面中有")}{" "}
               {impacts.map((item, idx) => (
                 <span key={`${item.name}-${idx}`}>
-                  {idx > 0 ? "、" : ""}
-                  <b>{item.moved}</b> 页原属「{item.name}」
-                  {item.emptied ? "（原话将被移空并自动移除）" : ""}
+                  {idx > 0 ? t("、") : ""}
+                  {t("{{n}} 页原属「{{name}}」", {
+                    n: item.moved,
+                    name: item.name,
+                  })}
+                  {item.emptied ? t("（原话将被移空并自动移除）") : ""}
                 </span>
               ))}
-              ，保存后将移入本话。
+              {t("，保存后将移入本话。")}
             </div>
           )}
 
           <div className="create-hint">
-            话内页序遵循当前整本页序；保存后可在「分话」视图继续重命名、删除或单独导出。
+            {t(
+              "话内页序遵循当前整本页序；保存后可在「分话」视图继续重命名、删除或单独导出。",
+            )}
           </div>
         </div>
 
         <footer className="create-foot">
           <button className="btn btn-ghost" onClick={onCancel} disabled={busy}>
-            取消
+            {t("取消")}
           </button>
           <button
             className="btn btn-ghost"
             onClick={() => onConfirm(trimmed, false)}
             disabled={disabled}
-            title="只保存分组，稍后再导出"
+            title={t("只保存分组，稍后再导出")}
           >
-            仅保存
+            {t("仅保存")}
           </button>
           <button
             className="btn btn-primary"
             onClick={() => onConfirm(trimmed, true)}
             disabled={disabled}
-            title="保存分组并选择保存路径导出 CBZ"
+            title={t("保存分组并选择保存路径导出 CBZ")}
           >
-            保存并导出 CBZ
+            {t("保存并导出 CBZ")}
           </button>
         </footer>
       </div>
@@ -245,6 +264,7 @@ export default function TaskEditor({
   onExportAllChapters,
   onToast,
 }: TaskEditorProps) {
+  const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
   // 分话选择模式：页序区点击页面切换选中（拖拽禁用），工具条切换为选择操作条
   const [selectMode, setSelectMode] = useState(false);
@@ -315,7 +335,7 @@ export default function TaskEditor({
   const finishSelect = () => {
     if (selected.size === 0) {
       setSelectMode(false);
-      onToast("ok", "未选择页面，已退出分话选择");
+      onToast("ok", t("未选择页面，已退出分话选择"));
       return;
     }
     setChapterDialogOpen(true);
@@ -397,15 +417,23 @@ export default function TaskEditor({
     <div className="stage">
       {selecting ? (
         /* 选择模式操作条：替换常规工具条 */
-        <div className="float-bar select-bar" role="toolbar" aria-label="分话选择">
-          <span className="sb-badge">分话选择</span>
+        <div
+          className="float-bar select-bar"
+          role="toolbar"
+          aria-label={t("分话选择")}
+        >
+          <span className="sb-badge">{t("分话选择")}</span>
           <span className="sb-hint">
             {viewMode === "chapters"
-              ? "点击勾选 · Shift 连选 · 拖动已选页整组移动"
-              : "点击勾选 · Shift 连选"}
+              ? t("点击勾选 · Shift 连选 · 拖动已选页整组移动")
+              : t("点击勾选 · Shift 连选")}
           </span>
           <span className="sb-count">
-            已选 <b>{selected.size}</b> 页
+            <Trans
+              i18nKey="已选 <b>{{count}}</b> 页"
+              count={selected.size}
+              components={{ b: <b /> }}
+            />
           </span>
           <span className="sb-spacer" />
           <button
@@ -414,7 +442,7 @@ export default function TaskEditor({
             onClick={selectAll}
             disabled={busy || selected.size === task.pages.length}
           >
-            全选
+            {t("全选")}
           </button>
           <button
             type="button"
@@ -422,16 +450,16 @@ export default function TaskEditor({
             onClick={clearSelection}
             disabled={busy || selected.size === 0}
           >
-            清除
+            {t("清除")}
           </button>
           <button
             type="button"
             className="btn btn-tonal btn-sm"
             onClick={() => setChapterDialogOpen(true)}
             disabled={busy || selected.size === 0}
-            title="把已选页面打包为 1 话"
+            title={t("把已选页面打包为 1 话")}
           >
-            打包为 1 话
+            {t("打包为 1 话")}
           </button>
           <button
             type="button"
@@ -440,45 +468,52 @@ export default function TaskEditor({
             disabled={busy}
             title={
               selected.size > 0
-                ? `保存已选的 ${selected.size} 页为 1 话`
-                : "退出分话选择（Esc）"
+                ? t("保存已选的 {{n}} 页为 1 话", { n: selected.size })
+                : t("退出分话选择（Esc）")
             }
           >
-            完成
+            {t("完成")}
           </button>
         </div>
       ) : (
         /* 悬浮工具条：当前书名、页数、视图切换、排序、缩放、选择、添加图片 */
         <div className="float-bar">
           <span className="fb-title" title={task.title}>
-            {task.title || "未命名"}
+            {task.title || t("未命名")}
           </span>
           <span className="fb-count">
-            {task.pages.length} 页{task.chapters.length > 0 ? ` · ${task.chapters.length} 话` : ""}
+            {t("{{n}} 页", { n: task.pages.length })}
+            {task.chapters.length > 0
+              ? t(" · {{n}} 话", { n: task.chapters.length })
+              : ""}
           </span>
           <PrewarmIndicator />
           <span className="fb-sep" />
-          <div className="view-toggle" role="group" aria-label="图片展示方式">
+          <div
+            className="view-toggle"
+            role="group"
+            aria-label={t("图片展示方式")}
+          >
             <button
               className={viewMode === "list" ? "active" : ""}
               onClick={() => handleViewChange("list")}
-              title="列表视图"
+              title={t("列表视图")}
             >
-              ☰ 列表
+              {t("☰ 列表")}
             </button>
             <button
               className={viewMode === "grid" ? "active" : ""}
               onClick={() => handleViewChange("grid")}
-              title="网格视图"
+              title={t("网格视图")}
             >
-              ▦ 网格
+              {t("▦ 网格")}
             </button>
             <button
               className={viewMode === "chapters" ? "active" : ""}
               onClick={() => handleViewChange("chapters")}
-              title="分话视图：按话分组查看、管理与导出"
+              title={t("分话视图：按话分组查看、管理与导出")}
             >
-              ▤ 分话
+              {t("▤ 分话")}
             </button>
           </div>
           <SortMenu
@@ -488,14 +523,14 @@ export default function TaskEditor({
             onToggleDir={onSortToggleDir}
           />
           {hasPages && viewMode !== "chapters" && (
-            <div className="zoom-ctl" role="group" aria-label="图片缩放">
+            <div className="zoom-ctl" role="group" aria-label={t("图片缩放")}>
               <button
                 type="button"
                 className="zoom-btn"
                 onClick={() => zoomStep(-1)}
                 disabled={zoomIdx <= 0}
-                title="缩小（Ctrl/⌘ + 滚轮向下）"
-                aria-label="缩小"
+                title={t("缩小（Ctrl/⌘ + 滚轮向下）")}
+                aria-label={t("缩小")}
               >
                 −
               </button>
@@ -507,17 +542,17 @@ export default function TaskEditor({
                 step={1}
                 value={zoomIdx}
                 onChange={(e) => setZoomIndex(Number(e.target.value))}
-                aria-label="缩放档位"
+                aria-label={t("缩放档位")}
                 aria-valuetext={zoomPct}
-                title="拖动调整图片大小（也可 Ctrl/⌘ + 滚轮）"
+                title={t("拖动调整图片大小（也可 Ctrl/⌘ + 滚轮）")}
               />
               <button
                 type="button"
                 className="zoom-btn"
                 onClick={() => zoomStep(1)}
                 disabled={zoomIdx >= levels.length - 1}
-                title="放大（Ctrl/⌘ + 滚轮向上）"
-                aria-label="放大"
+                title={t("放大（Ctrl/⌘ + 滚轮向上）")}
+                aria-label={t("放大")}
               >
                 +
               </button>
@@ -525,8 +560,8 @@ export default function TaskEditor({
                 type="button"
                 className="zoom-pct"
                 onClick={resetZoom}
-                title="重置为 100%"
-                aria-label={`当前缩放 ${zoomPct}，点击重置为 100%`}
+                title={t("重置为 100%")}
+                aria-label={t("当前缩放 {{pct}}，点击重置为 100%", { pct: zoomPct })}
               >
                 {zoomPct}
               </button>
@@ -538,19 +573,19 @@ export default function TaskEditor({
               className="btn btn-ghost btn-sm fb-select"
               onClick={enterSelect}
               disabled={busy}
-              title="勾选部分页面打包为 1 话"
+              title={t("勾选部分页面打包为 1 话")}
             >
-              选择分话
+              {t("选择分话")}
             </button>
           )}
           <button
             className="btn btn-tonal btn-sm fb-add"
             onClick={onAddImages}
             disabled={busy}
-            title="向当前任务追加图片（可多选）"
+            title={t("向当前任务追加图片（可多选）")}
           >
             <PlusIcon size={13} />
-            添加图片
+            {t("添加图片")}
           </button>
         </div>
       )}
@@ -574,15 +609,15 @@ export default function TaskEditor({
               <path d="M4 17l4.5-4.5 3 3L15 12l4.5 4.5" />
             </svg>
           </div>
-          <div className="se-title">这本书还没有图片</div>
+          <div className="se-title">{t("这本书还没有图片")}</div>
           <div className="se-desc">
-            点击下方按钮向当前任务追加图片，支持一次多选。
+            {t("点击下方按钮向当前任务追加图片，支持一次多选。")}
             <br />
-            删除的图片可通过提示条上的「撤销」恢复。
+            {t("删除的图片可通过提示条上的「撤销」恢复。")}
           </div>
           <button className="btn btn-tonal btn-sm" onClick={onAddImages}>
             <PlusIcon size={13} />
-            添加图片
+            {t("添加图片")}
           </button>
         </div>
       ) : viewMode === "chapters" ? (
@@ -621,8 +656,8 @@ export default function TaskEditor({
       <button
         className="fab"
         onClick={() => setDrawerOpen(true)}
-        title="打包信息"
-        aria-label="打包信息"
+        title={t("打包信息")}
+        aria-label={t("打包信息")}
         aria-expanded={drawerOpen}
       >
         <svg
@@ -640,7 +675,7 @@ export default function TaskEditor({
           <circle cx="9" cy="12" r="2" fill="currentColor" stroke="none" />
           <circle cx="14" cy="18" r="2" fill="currentColor" stroke="none" />
         </svg>
-        打包信息
+        {t("打包信息")}
       </button>
 
       <SettingsDrawer

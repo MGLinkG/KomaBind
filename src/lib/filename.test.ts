@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguagePref } from "@/i18n";
 import {
   basename,
   ensureCbzExtension,
@@ -7,6 +8,11 @@ import {
   sanitizeFilename,
   splitFilename,
 } from "./filename";
+
+// 以下断言基于中文界面文案；英文行为在 src/i18n/i18n.test.ts 中覆盖。
+beforeEach(() => {
+  setLanguagePref("zh");
+});
 
 describe("sanitizeFilename", () => {
   it("替换非法字符并处理空名", () => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { Trans } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
 import { clearThumbCache, thumbCacheStats, type ThumbCacheStats } from "@/lib/api";
 import { ACCENTS, type AppearanceState, type ThemeMode } from "@/lib/appearance";
@@ -11,6 +12,7 @@ import {
   isWindowsPlatform,
   type UpdateState,
 } from "@/lib/updater";
+import { useLanguage, useT, type LanguagePref, type TKey } from "@/i18n";
 import {
   CacheIcon,
   GearIcon,
@@ -45,7 +47,7 @@ interface SettingsModalProps {
   onOpenRepo: () => void;
 }
 
-const NAV_ITEMS: { id: SettingsPage; label: string; Icon: typeof PaletteIcon }[] = [
+const NAV_ITEMS: { id: SettingsPage; label: TKey; Icon: typeof PaletteIcon }[] = [
   { id: "appearance", label: "外观", Icon: PaletteIcon },
   { id: "performance", label: "性能", Icon: LayersIcon },
   { id: "cache", label: "缓存", Icon: CacheIcon },
@@ -53,13 +55,19 @@ const NAV_ITEMS: { id: SettingsPage; label: string; Icon: typeof PaletteIcon }[]
   { id: "update", label: "更新", Icon: RefreshIcon },
 ];
 
-const PAGE_TITLE: Record<SettingsPage, string> = {
+const PAGE_TITLE: Record<SettingsPage, TKey> = {
   appearance: "外观",
   performance: "性能",
   cache: "缓存",
   about: "关于 KomaBind",
   update: "更新",
 };
+
+const LANGUAGE_OPTIONS: { value: LanguagePref; label: TKey }[] = [
+  { value: "system", label: "跟随系统" },
+  { value: "zh", label: "简体中文" },
+  { value: "en", label: "English" },
+];
 
 /** 字节数 → 人类可读文案（1.2 MB / 356 KB）。 */
 function formatBytes(bytes: number): string {
@@ -79,7 +87,7 @@ type CacheState =
   | { status: "ready"; stats: ThumbCacheStats }
   | { status: "error"; message: string };
 
-const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
+const THEME_OPTIONS: { value: ThemeMode; label: TKey }[] = [
   { value: "light", label: "浅色" },
   { value: "dark", label: "深色" },
   { value: "system", label: "跟随系统" },
@@ -130,8 +138,14 @@ export default function SettingsModal({
   onOpenReleases,
   onOpenRepo,
 }: SettingsModalProps) {
+  const t = useT();
+  const {
+    pref: langPref,
+    language,
+    setPref: setLangPref,
+  } = useLanguage();
   const [page, setPage] = useState<SettingsPage>(initialPage);
-  const [version, setVersion] = useState("0.1.3");
+  const [version, setVersion] = useState("0.1.4");
   const [confirmRelaunch, setConfirmRelaunch] = useState(false);
   const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
   const [clearingCache, setClearingCache] = useState(false);
@@ -191,20 +205,28 @@ export default function SettingsModal({
       const freed = await clearThumbCache();
       // 通知仍挂载的缩略图重新请求，避免继续指向已删除的缓存文件
       invalidateThumbnails();
-      setCacheNote({ kind: "ok", text: `已清理 ${formatBytes(freed)}` });
+      setCacheNote({
+        kind: "ok",
+        text: t("已清理 {{size}}", { size: formatBytes(freed) }),
+      });
       await loadCacheStats();
     } catch (e) {
-      setCacheNote({ kind: "err", text: `清理失败：${String(e)}` });
+      setCacheNote({
+        kind: "err",
+        text: t("清理失败：{{err}}", { err: String(e) }),
+      });
     } finally {
       setClearingCache(false);
     }
-  }, [clearingCache, loadCacheStats]);
+  }, [clearingCache, loadCacheStats, t]);
 
   if (!open) return null;
 
-  const accentLabel =
-    ACCENTS.find((a) => a.id === appearance.accent)?.label ?? ACCENTS[0].label;
+  const accentLabel = t(
+    (ACCENTS.find((a) => a.id === appearance.accent) ?? ACCENTS[0]).label as TKey,
+  );
   const isDark = appearance.resolved === "dark";
+  const locale = language === "en" ? "en-US" : "zh-CN";
 
   return (
     <div
@@ -224,9 +246,9 @@ export default function SettingsModal({
         <aside className="settings-nav">
           <div className="settings-nav-title" id="settings-title">
             <GearIcon size={13} />
-            设置
+            {t("设置")}
           </div>
-          <nav className="settings-nav-list" aria-label="设置分类">
+          <nav className="settings-nav-list" aria-label={t("设置分类")}>
             {NAV_ITEMS.map(({ id, label, Icon }) => (
               <button
                 key={id}
@@ -235,7 +257,7 @@ export default function SettingsModal({
                 aria-current={page === id ? "page" : undefined}
               >
                 <Icon size={15} />
-                {label}
+                {t(label)}
               </button>
             ))}
           </nav>
@@ -245,13 +267,13 @@ export default function SettingsModal({
         {/* 右侧内容区 */}
         <section className="settings-pane">
           <header className="settings-pane-head">
-            <div className="settings-pane-title">{PAGE_TITLE[page]}</div>
+            <div className="settings-pane-title">{t(PAGE_TITLE[page])}</div>
             <button
               ref={closeRef}
               className="btn btn-icon btn-ghost"
               onClick={onClose}
-              title="关闭（Esc）"
-              aria-label="关闭"
+              title={t("关闭（Esc）")}
+              aria-label={t("关闭")}
             >
               ✕
             </button>
@@ -260,13 +282,39 @@ export default function SettingsModal({
           <div className="settings-pane-body">
             {page === "appearance" && (
               <>
+                {/* 语言 */}
+                <section className="pref-section">
+                  <div className="pref-section-title">{t("语言")}</div>
+                  <div className="pref-section-desc">
+                    {t(
+                      "界面显示语言；「跟随系统」会按操作系统语言自动选择（中文系统显示中文，其他显示英文），切换立即生效。",
+                    )}
+                  </div>
+                  <div className="seg pref-seg" role="group" aria-label={t("语言")}>
+                    {LANGUAGE_OPTIONS.map((o) => (
+                      <button
+                        key={o.value}
+                        className={langPref === o.value ? "active" : ""}
+                        onClick={() => setLangPref(o.value)}
+                        aria-pressed={langPref === o.value}
+                      >
+                        {t(o.label)}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
                 {/* 颜色主题 */}
                 <section className="pref-section">
-                  <div className="pref-section-title">颜色主题</div>
+                  <div className="pref-section-title">{t("颜色主题")}</div>
                   <div className="pref-section-desc">
-                    选择界面明暗风格；「跟随系统」会随操作系统外观自动切换。
+                    {t("选择界面明暗风格；「跟随系统」会随操作系统外观自动切换。")}
                   </div>
-                  <div className="theme-previews" role="radiogroup" aria-label="颜色主题">
+                  <div
+                    className="theme-previews"
+                    role="radiogroup"
+                    aria-label={t("颜色主题")}
+                  >
                     {THEME_OPTIONS.map((o) => {
                       const active = appearance.mode === o.value;
                       return (
@@ -280,7 +328,7 @@ export default function SettingsModal({
                           <ThemeMock mode={o.value} />
                           <span className="theme-preview-label">
                             <span className={`theme-radio ${active ? "on" : ""}`} aria-hidden="true" />
-                            {o.label}
+                            {t(o.label)}
                           </span>
                         </button>
                       );
@@ -291,11 +339,15 @@ export default function SettingsModal({
                       checked={appearance.pureBlack}
                       onChange={appearance.setPureBlack}
                       disabled={!isDark}
-                      title="纯黑深色"
+                      title={t("纯黑深色")}
                       desc={
                         isDark
-                          ? "背景纯黑、去掉蓝紫光晕，适合 OLED 屏幕；强调色保持不变。"
-                          : "仅在实际为深色主题时生效；当前为浅色，切换到深色或系统深色后自动启用。"
+                          ? t(
+                              "背景纯黑、去掉蓝紫光晕，适合 OLED 屏幕；强调色保持不变。",
+                            )
+                          : t(
+                              "仅在实际为深色主题时生效；当前为浅色，切换到深色或系统深色后自动启用。",
+                            )
                       }
                     />
                   </div>
@@ -303,20 +355,21 @@ export default function SettingsModal({
 
                 {/* 强调色 */}
                 <section className="pref-section">
-                  <div className="pref-section-title">强调色</div>
+                  <div className="pref-section-title">{t("强调色")}</div>
                   <div className="pref-section-desc">
-                    用于按钮、选中态与悬浮入口的主色调。
+                    {t("用于按钮、选中态与悬浮入口的主色调。")}
                   </div>
-                  <div className="accent-row" role="radiogroup" aria-label="强调色">
+                  <div className="accent-row" role="radiogroup" aria-label={t("强调色")}>
                     {ACCENTS.map((a) => {
                       const active = appearance.accent === a.id;
+                      const label = t(a.label as TKey);
                       return (
                         <button
                           key={a.id}
                           role="radio"
                           aria-checked={active}
-                          aria-label={a.label}
-                          title={a.label}
+                          aria-label={label}
+                          title={label}
                           className={`accent-swatch ${active ? "active" : ""}`}
                           style={{ "--sw-color": a.color } as CSSProperties}
                           onClick={() => appearance.setAccent(a.id)}
@@ -329,51 +382,57 @@ export default function SettingsModal({
                         </button>
                       );
                     })}
-                    <span className="accent-current">当前：{accentLabel}</span>
+                    <span className="accent-current">
+                      {t("当前：{{label}}", { label: accentLabel })}
+                    </span>
                   </div>
                 </section>
 
                 {/* 界面与动效 */}
                 <section className="pref-section">
-                  <div className="pref-section-title">界面与动效</div>
+                  <div className="pref-section-title">{t("界面与动效")}</div>
                   <div className="pref-card">
                     <div className="pref-row">
                       <div className="pref-text">
-                        <div className="pref-title">界面密度</div>
-                        <div className="pref-desc">紧凑模式缩小间距，同屏显示更多内容</div>
+                        <div className="pref-title">{t("界面密度")}</div>
+                        <div className="pref-desc">
+                          {t("紧凑模式缩小间距，同屏显示更多内容")}
+                        </div>
                       </div>
-                      <div className="seg pref-seg" role="group" aria-label="界面密度">
+                      <div className="seg pref-seg" role="group" aria-label={t("界面密度")}>
                         <button
                           className={appearance.density === "standard" ? "active" : ""}
                           onClick={() => appearance.setDensity("standard")}
                         >
-                          标准
+                          {t("标准")}
                         </button>
                         <button
                           className={appearance.density === "compact" ? "active" : ""}
                           onClick={() => appearance.setDensity("compact")}
                         >
-                          紧凑
+                          {t("紧凑")}
                         </button>
                       </div>
                     </div>
                     <div className="pref-row">
                       <div className="pref-text">
-                        <div className="pref-title">动态效果</div>
-                        <div className="pref-desc">减弱界面过渡与动画，降低干扰</div>
+                        <div className="pref-title">{t("动态效果")}</div>
+                        <div className="pref-desc">
+                          {t("减弱界面过渡与动画，降低干扰")}
+                        </div>
                       </div>
-                      <div className="seg pref-seg" role="group" aria-label="动态效果">
+                      <div className="seg pref-seg" role="group" aria-label={t("动态效果")}>
                         <button
                           className={appearance.motion === "standard" ? "active" : ""}
                           onClick={() => appearance.setMotion("standard")}
                         >
-                          标准
+                          {t("标准")}
                         </button>
                         <button
                           className={appearance.motion === "reduced" ? "active" : ""}
                           onClick={() => appearance.setMotion("reduced")}
                         >
-                          减弱
+                          {t("减弱")}
                         </button>
                       </div>
                     </div>
@@ -382,10 +441,10 @@ export default function SettingsModal({
 
                 <div className="pref-reset-row">
                   <button className="btn btn-ghost btn-sm" onClick={appearance.reset}>
-                    恢复默认外观
+                    {t("恢复默认外观")}
                   </button>
                   <span className="pref-reset-hint">
-                    系统颜色 · 蓝紫 · 标准密度 · 标准动效 · 纯黑关闭
+                    {t("系统颜色 · 蓝紫 · 标准密度 · 标准动效 · 纯黑关闭")}
                   </span>
                 </div>
               </>
@@ -394,24 +453,26 @@ export default function SettingsModal({
             {page === "performance" && (
               <div className="perf-pane">
                 <section className="pref-section">
-                  <div className="pref-section-title">全量渲染</div>
+                  <div className="pref-section-title">{t("全量渲染")}</div>
                   <div className="pref-section-desc">
-                    导入后立即在后台预热全部缩略图；页数不超过上限时，一次性渲染全部列表行 / 网格卡片，
-                    滚动到任意位置都直接显示、无需等待。超过上限自动改为虚拟滚动（只渲染可见区域），
-                    避免超长列表卡顿，缩略图仍会全部预热。
+                    {t(
+                      "导入后立即在后台预热全部缩略图；页数不超过上限时，一次性渲染全部列表行 / 网格卡片，滚动到任意位置都直接显示、无需等待。超过上限自动改为虚拟滚动（只渲染可见区域），避免超长列表卡顿，缩略图仍会全部预热。",
+                    )}
                   </div>
                   <div className="pref-card">
                     <div className="pref-row perf-row">
                       <div className="pref-text">
-                        <div className="pref-title">全量渲染上限</div>
+                        <div className="pref-title">{t("全量渲染上限")}</div>
                         <div className="pref-desc">
-                          当前任务页数 ≤ 上限时全量渲染；默认 300 页，可自定义选择。
+                          {t(
+                            "当前任务页数 ≤ 上限时全量渲染；默认 300 页，可自定义选择。",
+                          )}
                         </div>
                       </div>
                       <div
                         className="seg pref-seg perf-seg"
                         role="group"
-                        aria-label="全量渲染上限"
+                        aria-label={t("全量渲染上限")}
                       >
                         {RENDER_LIMIT_OPTIONS.map((o) => (
                           <button
@@ -420,7 +481,7 @@ export default function SettingsModal({
                             onClick={() => onRenderLimitChange(o.value)}
                             aria-pressed={renderLimit === o.value}
                           >
-                            {o.label}
+                            {t(o.label as TKey)}
                           </button>
                         ))}
                       </div>
@@ -428,13 +489,16 @@ export default function SettingsModal({
                   </div>
                   <div className="perf-status">
                     {renderLimit === 0 ? (
-                      <>
-                        当前：<b>不限</b>，始终一次性渲染全部页面（超长列表首次渲染可能变慢）
-                      </>
+                      <Trans
+                        i18nKey="当前：<b>不限</b>，始终一次性渲染全部页面（超长列表首次渲染可能变慢）"
+                        components={{ b: <b /> }}
+                      />
                     ) : (
-                      <>
-                        当前：≤ <b>{renderLimit}</b> 页全量渲染，超过自动回退虚拟滚动
-                      </>
+                      <Trans
+                        i18nKey="当前：≤ <b>{{n}}</b> 页全量渲染，超过自动回退虚拟滚动"
+                        values={{ n: renderLimit }}
+                        components={{ b: <b /> }}
+                      />
                     )}
                   </div>
                 </section>
@@ -445,30 +509,31 @@ export default function SettingsModal({
               <div className="cache-pane">
                 {/* 后续其他缓存 / 存储相关设置可继续加入本页 */}
                 <section className="pref-section">
-                  <div className="pref-section-title">缩略图缓存</div>
+                  <div className="pref-section-title">{t("缩略图缓存")}</div>
                   <div className="pref-section-desc">
-                    列表与网格的缩略图保存在本地缓存目录（长边 512px 的 JPEG），用于加速滚动加载；
-                    超出上限后自动清理最久未使用的文件。大图查看与打包始终使用原图，清理缓存不影响任何图片与任务。
+                    {t(
+                      "列表与网格的缩略图保存在本地缓存目录（长边 512px 的 JPEG），用于加速滚动加载；超出上限后自动清理最久未使用的文件。大图查看与打包始终使用原图，清理缓存不影响任何图片与任务。",
+                    )}
                   </div>
                   <div className="pref-card">
                     {cacheState.status === "loading" && (
                       <div className="pref-row">
-                        <span className="pref-label">正在读取缓存信息…</span>
+                        <span className="pref-label">{t("正在读取缓存信息…")}</span>
                       </div>
                     )}
                     {cacheState.status === "error" && (
                       <>
                         <div className="pref-row">
-                          <span className="pref-label">读取缓存信息失败</span>
+                          <span className="pref-label">{t("读取缓存信息失败")}</span>
                           <span className="pref-value cache-error">{cacheState.message}</span>
                         </div>
                         <div className="pref-row">
-                          <span className="pref-label">重试</span>
+                          <span className="pref-label">{t("重试")}</span>
                           <button
                             className="link-btn"
                             onClick={() => void loadCacheStats()}
                           >
-                            重新读取
+                            {t("重新读取")}
                           </button>
                         </div>
                       </>
@@ -476,23 +541,25 @@ export default function SettingsModal({
                     {cacheState.status === "ready" && (
                       <>
                         <div className="pref-row">
-                          <span className="pref-label">当前占用</span>
+                          <span className="pref-label">{t("当前占用")}</span>
                           <span className="pref-value mono">
                             {formatBytes(cacheState.stats.bytes)}
                           </span>
                         </div>
                         <div className="pref-row">
-                          <span className="pref-label">缩略图数量</span>
-                          <span className="pref-value mono">{cacheState.stats.files} 张</span>
+                          <span className="pref-label">{t("缩略图数量")}</span>
+                          <span className="pref-value mono">
+                            {t("{{n}} 张", { n: cacheState.stats.files })}
+                          </span>
                         </div>
                         <div className="pref-row">
-                          <span className="pref-label">自动清理上限</span>
+                          <span className="pref-label">{t("自动清理上限")}</span>
                           <span className="pref-value mono">
                             {formatBytes(cacheState.stats.limitBytes)}
                           </span>
                         </div>
                         <div className="pref-row">
-                          <span className="pref-label">缓存位置</span>
+                          <span className="pref-label">{t("缓存位置")}</span>
                           <span className="pref-value cache-path" title={cacheState.stats.dir}>
                             {cacheState.stats.dir}
                           </span>
@@ -510,7 +577,7 @@ export default function SettingsModal({
                         cacheState.stats.files === 0
                       }
                     >
-                      {clearingCache ? "正在清理…" : "清理缩略图缓存"}
+                      {clearingCache ? t("正在清理…") : t("清理缩略图缓存")}
                     </button>
                     {cacheNote && (
                       <span className={`cache-note ${cacheNote.kind}`}>{cacheNote.text}</span>
@@ -534,35 +601,39 @@ export default function SettingsModal({
                     KomaBind <span className="about-ver">v{version}</span>
                   </div>
                   <div className="about-desc">
-                    散页图片 → CBZ 漫画包 · 本地处理，不上传、免注册
+                    {t("散页图片 → CBZ 漫画包 · 本地处理，不上传、免注册")}
                   </div>
                 </div>
 
                 <div className="pref-card">
                   <div className="pref-row">
-                    <span className="pref-label">版本</span>
+                    <span className="pref-label">{t("版本")}</span>
                     <span className="pref-value mono">v{version}</span>
                   </div>
                   <div className="pref-row">
-                    <span className="pref-label">开源协议</span>
+                    <span className="pref-label">{t("开源协议")}</span>
                     <span className="pref-value">MIT License</span>
                   </div>
                   <div className="pref-row">
-                    <span className="pref-label">项目仓库</span>
-                    <button className="link-btn" onClick={onOpenRepo} title="在浏览器打开 GitHub 仓库">
-                      GitHub 仓库 ↗
+                    <span className="pref-label">{t("项目仓库")}</span>
+                    <button
+                      className="link-btn"
+                      onClick={onOpenRepo}
+                      title={t("在浏览器打开 GitHub 仓库")}
+                    >
+                      {t("GitHub 仓库 ↗")}
                     </button>
                   </div>
                   <div className="pref-row">
-                    <span className="pref-label">技术栈</span>
+                    <span className="pref-label">{t("技术栈")}</span>
                     <span className="pref-value">Tauri 2 · Rust · React · TypeScript</span>
                   </div>
                   <div className="pref-row">
-                    <span className="pref-label">隐私</span>
-                    <span className="pref-value">完全本地处理，图片不会上传</span>
+                    <span className="pref-label">{t("隐私")}</span>
+                    <span className="pref-value">{t("完全本地处理，图片不会上传")}</span>
                   </div>
                   <div className="pref-row">
-                    <span className="pref-label">版本更新</span>
+                    <span className="pref-label">{t("版本更新")}</span>
                     <button
                       className="link-btn"
                       onClick={() => {
@@ -570,13 +641,13 @@ export default function SettingsModal({
                         onCheckUpdate();
                       }}
                     >
-                      检查是否有新版本 ↗
+                      {t("检查是否有新版本 ↗")}
                     </button>
                   </div>
                 </div>
 
                 <div className="about-copy">
-                  © 2026 KomaBind · 更新记录见{" "}
+                  {t("© 2026 KomaBind · 更新记录见")}{" "}
                   <button className="link-btn" onClick={onOpenReleases}>
                     Releases
                   </button>
@@ -593,9 +664,13 @@ export default function SettingsModal({
                   aria-hidden="true"
                   draggable={false}
                 />
-                <div className="update-hero-title">当前版本 v{version}</div>
+                <div className="update-hero-title">
+                  {t("当前版本 v{{version}}", { version })}
+                </div>
                 <div className="update-hero-desc">
-                  更新会直接在应用内下载、校验签名并安装，无需手动下载安装包。
+                  {t(
+                    "更新会直接在应用内下载、校验签名并安装，无需手动下载安装包。",
+                  )}
                 </div>
                 <button
                   className="btn btn-primary"
@@ -606,25 +681,34 @@ export default function SettingsModal({
                     updateState.status === "ready"
                   }
                 >
-                  {updateState.status === "checking" ? "正在检查…" : "检查更新"}
+                  {updateState.status === "checking"
+                    ? t("正在检查…")
+                    : t("检查更新")}
                 </button>
 
                 {updateState.status === "uptodate" && (
                   <div className="update-status ok">
-                    <div className="update-status-title">✓ 当前已是最新版本</div>
-                    <div className="update-status-sub">已是最新发布版本，无需更新。</div>
+                    <div className="update-status-title">
+                      {t("✓ 当前已是最新版本")}
+                    </div>
+                    <div className="update-status-sub">
+                      {t("已是最新发布版本，无需更新。")}
+                    </div>
                   </div>
                 )}
 
                 {updateState.status === "available" && (
                   <div className="update-status new">
                     <div className="update-status-title">
-                      发现新版本 v{updateState.info.version}
+                      {t("发现新版本 v{{version}}", {
+                        version: updateState.info.version,
+                      })}
                     </div>
                     {updateState.info.date && (
                       <div className="update-status-sub">
-                        发布于{" "}
-                        {new Date(updateState.info.date).toLocaleDateString("zh-CN")}
+                        {t("发布于 {{date}}", {
+                          date: new Date(updateState.info.date).toLocaleDateString(locale),
+                        })}
                       </div>
                     )}
                     {updateState.info.body && (
@@ -632,15 +716,15 @@ export default function SettingsModal({
                     )}
                     {isWindowsPlatform() && (
                       <div className="update-status-sub">
-                        下载完成后会自动退出并完成安装，随后自动重启应用。
+                        {t("下载完成后会自动退出并完成安装，随后自动重启应用。")}
                       </div>
                     )}
                     <div className="update-actions">
                       <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
-                        下载并安装
+                        {t("下载并安装")}
                       </button>
                       <button className="link-btn" onClick={onOpenReleases}>
-                        前往 Releases 查看 ↗
+                        {t("前往 Releases 查看 ↗")}
                       </button>
                     </div>
                   </div>
@@ -650,8 +734,10 @@ export default function SettingsModal({
                   <div className="update-status new">
                     <div className="update-status-title">
                       {updateState.installing
-                        ? "正在安装更新…"
-                        : `正在下载 v${updateState.info.version}…`}
+                        ? t("正在安装更新…")
+                        : t("正在下载 v{{version}}…", {
+                            version: updateState.info.version,
+                          })}
                     </div>
                     {!updateState.installing && (
                       <>
@@ -688,32 +774,43 @@ export default function SettingsModal({
                     )}
                     <div className="update-status-sub">
                       {isWindowsPlatform()
-                        ? "下载完成后将自动退出应用并安装，安装完成后会自动重启，请勿关闭窗口。"
-                        : "下载完成后会自动校验签名并安装，完成后由你决定何时重启。"}
+                        ? t(
+                            "下载完成后将自动退出应用并安装，安装完成后会自动重启，请勿关闭窗口。",
+                          )
+                        : t(
+                            "下载完成后会自动校验签名并安装，完成后由你决定何时重启。",
+                          )}
                     </div>
                   </div>
                 )}
 
                 {updateState.status === "ready" && (
                   <div className="update-status ok">
-                    <div className="update-status-title">✓ 更新已安装，重启后生效</div>
+                    <div className="update-status-title">
+                      {t("✓ 更新已安装，重启后生效")}
+                    </div>
                     <div className="update-status-sub">
-                      v{updateState.info.version} 已替换当前版本，当前运行的仍是旧版本。
+                      {t("v{{version}} 已替换当前版本，当前运行的仍是旧版本。", {
+                        version: updateState.info.version,
+                      })}
                     </div>
                     {confirmRelaunch ? (
                       <div className="update-confirm">
                         <div className="update-confirm-text">
-                          当前有 {taskCount} 本任务未导出，重启会丢失这些任务及页序、分话调整。仍要立即重启吗？
+                          {t(
+                            "当前有 {{n}} 本任务未导出，重启会丢失这些任务及页序、分话调整。仍要立即重启吗？",
+                            { n: taskCount },
+                          )}
                         </div>
                         <div className="update-actions">
                           <button
                             className="btn btn-ghost btn-sm"
                             onClick={() => setConfirmRelaunch(false)}
                           >
-                            取消
+                            {t("取消")}
                           </button>
                           <button className="btn btn-primary btn-sm" onClick={onRelaunch}>
-                            仍要重启
+                            {t("仍要重启")}
                           </button>
                         </div>
                       </div>
@@ -726,11 +823,11 @@ export default function SettingsModal({
                             else onRelaunch();
                           }}
                         >
-                          立即重启
+                          {t("立即重启")}
                         </button>
                         {taskCount > 0 && (
                           <span className="update-status-sub">
-                            重启前会再次确认，避免丢失当前任务
+                            {t("重启前会再次确认，避免丢失当前任务")}
                           </span>
                         )}
                       </div>
@@ -741,24 +838,26 @@ export default function SettingsModal({
                 {updateState.status === "error" && (
                   <div className="update-status error">
                     <div className="update-status-title">
-                      {updateState.info ? "更新安装失败" : "检查失败"}
+                      {updateState.info ? t("更新安装失败") : t("检查失败")}
                     </div>
                     <div className="update-status-sub">{updateState.message}</div>
                     <div className="update-actions">
                       {updateState.info && (
                         <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
-                          重试下载安装
+                          {t("重试下载安装")}
                         </button>
                       )}
                       <button className="link-btn" onClick={onOpenReleases}>
-                        打开发布页手动下载 ↗
+                        {t("打开发布页手动下载 ↗")}
                       </button>
                     </div>
                   </div>
                 )}
 
                 <div className="update-privacy">
-                  启动时及点击「检查更新」时会访问 GitHub Releases 读取版本信息；下载的更新包由内置公钥校验签名后才安装，图片始终只在本地处理。
+                  {t(
+                    "启动时及点击「检查更新」时会访问 GitHub Releases 读取版本信息；下载的更新包由内置公钥校验签名后才安装，图片始终只在本地处理。",
+                  )}
                 </div>
               </div>
             )}

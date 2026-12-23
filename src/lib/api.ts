@@ -1,24 +1,50 @@
 import { invoke } from "@tauri-apps/api/core";
+import { translate as tr } from "@/i18n";
+import {
+  localizeDefaultName,
+  translateBackendError,
+} from "@/i18n/backend";
 import type { ComicTask, CropRect, PackOptions, PackResult, PageImage } from "@/types";
 
 // ---------- Rust commands ----------
 
-export function scanDirectory(path: string): Promise<ComicTask[]> {
-  return invoke<ComicTask[]>("scan_directory", { path });
+/** 统一调用后端命令：英文界面下把后端中文错误提示转换为英文后再抛给界面。 */
+async function invokeCmd<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (e) {
+    throw translateBackendError(e);
+  }
+}
+
+/** 后端生成的默认任务名（未命名 / 根目录散图）按当前界面语言本地化。 */
+function localizeTask(task: ComicTask): ComicTask {
+  const title = localizeDefaultName(task.title);
+  return title === task.title ? task : { ...task, title };
+}
+
+export async function scanDirectory(path: string): Promise<ComicTask[]> {
+  const tasks = await invokeCmd<ComicTask[]>("scan_directory", { path });
+  return tasks.map(localizeTask);
 }
 
 /** 向当前任务追加图片：把所选图片/文件夹收集为页面列表（自然排序，不做去重）。 */
 export function collectPages(paths: string[]): Promise<PageImage[]> {
-  return invoke<PageImage[]>("collect_pages", { paths });
+  return invokeCmd<PageImage[]>("collect_pages", { paths });
 }
 
 /** 创建任务：使用预先扫描好的页面与用户确认的任务名。 */
-export function createTask(
+export async function createTask(
   title: string,
   pages: PageImage[],
   sourceDir: string | null,
 ): Promise<ComicTask> {
-  return invoke<ComicTask>("create_task", { title, pages, sourceDir });
+  return localizeTask(
+    await invokeCmd<ComicTask>("create_task", { title, pages, sourceDir }),
+  );
 }
 
 /** 拖拽路径分类结果：区分文件夹与可识别的图片文件。 */
@@ -29,12 +55,12 @@ export interface DropPaths {
 
 /** 拖拽路径分类：文件夹走「扫描文件夹」，图片走「创建任务」。 */
 export function classifyDropPaths(paths: string[]): Promise<DropPaths> {
-  return invoke<DropPaths>("classify_drop_paths", { paths });
+  return invokeCmd<DropPaths>("classify_drop_paths", { paths });
 }
 
 /** 重命名单页图片文件（仅改文件名主体，保留扩展名），同步重命名磁盘文件。 */
 export function renamePage(path: string, newStem: string): Promise<PageImage> {
-  return invoke<PageImage>("rename_page", { path, newStem });
+  return invokeCmd<PageImage>("rename_page", { path, newStem });
 }
 
 /** 按字段排序页面（filename / modified / created / size），返回新顺序；仅排序，不改文件。 */
@@ -43,7 +69,7 @@ export function sortPages(
   key: "filename" | "modified" | "created" | "size",
   descending: boolean,
 ): Promise<PageImage[]> {
-  return invoke<PageImage[]>("sort_pages", { pages, key, descending });
+  return invokeCmd<PageImage[]>("sort_pages", { pages, key, descending });
 }
 
 export function packCbz(
@@ -51,7 +77,7 @@ export function packCbz(
   options: PackOptions,
   outputPath: string,
 ): Promise<PackResult> {
-  return invoke<PackResult>("pack_cbz", { task, options, outputPath });
+  return invokeCmd<PackResult>("pack_cbz", { task, options, outputPath });
 }
 
 export function packBatch(
@@ -59,12 +85,12 @@ export function packBatch(
   options: PackOptions,
   outputDir: string,
 ): Promise<PackResult[]> {
-  return invoke<PackResult[]>("pack_batch", { tasks, options, outputDir });
+  return invokeCmd<PackResult[]>("pack_batch", { tasks, options, outputDir });
 }
 
 /** 获取（必要时由后端生成）列表/网格缩略图，返回缓存文件路径；传入 crop 时返回裁剪后的缩略图。 */
 export function getThumbnail(path: string, crop?: CropRect | null): Promise<string> {
-  return invoke<string>("get_thumbnail", { path, crop: crop ?? null });
+  return invokeCmd<string>("get_thumbnail", { path, crop: crop ?? null });
 }
 
 export interface ThumbCacheStats {
@@ -76,29 +102,36 @@ export interface ThumbCacheStats {
 
 /** 缩略图缓存统计（设置页展示）。 */
 export function thumbCacheStats(): Promise<ThumbCacheStats> {
-  return invoke<ThumbCacheStats>("thumb_cache_stats");
+  return invokeCmd<ThumbCacheStats>("thumb_cache_stats");
 }
 
 /** 清空缩略图缓存，返回释放的字节数；不影响原图与打包结果。 */
 export function clearThumbCache(): Promise<number> {
-  return invoke<number>("clear_thumb_cache");
+  return invokeCmd<number>("clear_thumb_cache");
 }
 
 // ---------- 系统对话框 ----------
 // 原生对话框统一由 Rust 侧弹出：用户真实选中的路径才会登记进会话白名单并返回，
-// 前端也不再持有 dialog 插件权限。
+// 前端也不再持有 dialog 插件权限。标题与过滤器名称由前端按当前界面语言传入。
 
 /** 选择一个目录（用于目录扫描或输出目录）。 */
 export async function pickDirectory(title?: string): Promise<string | null> {
-  return invoke<string | null>("pick_directory", { title: title ?? null });
+  return invokeCmd<string | null>("pick_directory", { title: title ?? null });
 }
 
 /** 手动建任务 / 追加图片：可多选图片文件。 */
-export async function pickImportPaths(title = "选择图片（可多选）"): Promise<string[]> {
-  return invoke<string[]>("pick_import_paths", { title });
+export async function pickImportPaths(
+  title = tr("选择图片（可多选）"),
+  filterLabel = tr("漫画图片"),
+): Promise<string[]> {
+  return invokeCmd<string[]>("pick_import_paths", { title, filterLabel });
 }
 
 /** 单本打包的保存路径。 */
 export async function pickSavePath(defaultName: string): Promise<string | null> {
-  return invoke<string | null>("pick_save_path", { defaultName });
+  return invokeCmd<string | null>("pick_save_path", {
+    defaultName,
+    title: tr("保存 CBZ"),
+    filterLabel: tr("CBZ 漫画包"),
+  });
 }

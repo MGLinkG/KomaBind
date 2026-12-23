@@ -27,6 +27,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import ImageViewer from "./ImageViewer";
+import { useT } from "@/i18n";
 import { PencilIcon, TrashIcon } from "./Icons";
 import { splitFilename } from "@/lib/filename";
 import { isFullRender } from "@/lib/renderLimit";
@@ -248,16 +249,22 @@ function MoveControls({
   total: number;
   onMove: (index: number, dir: -1 | 1) => void;
 }) {
+  const t = useT();
   return (
     <span className="move-controls">
-      <button className="arrow" disabled={index === 0} onClick={() => onMove(index, -1)} title="上移">
+      <button
+        className="arrow"
+        disabled={index === 0}
+        onClick={() => onMove(index, -1)}
+        title={t("上移")}
+      >
         ↑
       </button>
       <button
         className="arrow"
         disabled={index === total - 1}
         onClick={() => onMove(index, 1)}
-        title="下移"
+        title={t("下移")}
       >
         ↓
       </button>
@@ -304,6 +311,7 @@ const SortableRow = memo(function SortableRow({
     id: page.path,
     disabled: selectMode,
   });
+  const t = useT();
   const rn = useInlineRename(page.filename, (stem) => onRename(index, stem));
 
   const handleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -331,7 +339,7 @@ const SortableRow = memo(function SortableRow({
             {selected ? "✓" : ""}
           </span>
         )}
-        <span className="grip" {...attributes} {...listeners} title="拖拽排序">
+        <span className="grip" {...attributes} {...listeners} title={t("拖拽排序")}>
           ⠿
         </span>
         <span className="idx">{String(index + 1).padStart(3, "0")}</span>
@@ -340,7 +348,7 @@ const SortableRow = memo(function SortableRow({
           onDoubleClick={() => {
             if (!selectMode) onPreview(index);
           }}
-          title="双击查看大图"
+          title={t("双击查看大图")}
         >
           <Thumb page={page} className="row-thumb" />
         </span>
@@ -353,7 +361,7 @@ const SortableRow = memo(function SortableRow({
               onChange={(e) => rn.setDraft(e.target.value)}
               onBlur={rn.commit}
               onKeyDown={rn.onKeyDown}
-              aria-label={`重命名第 ${index + 1} 页`}
+              aria-label={t("重命名第 {{n}} 页", { n: index + 1 })}
             />
             {rn.ext && <span className="rename-ext">{rn.ext}</span>}
           </span>
@@ -369,7 +377,7 @@ const SortableRow = memo(function SortableRow({
         {chapterName && (
           <span
             className={`chapter-badge ch-${chapterColor}`}
-            title={`所属：${chapterName}`}
+            title={t("所属：{{name}}", { name: chapterName })}
           >
             {chapterName}
           </span>
@@ -378,16 +386,22 @@ const SortableRow = memo(function SortableRow({
         <button
           className="row-edit"
           onClick={rn.start}
-          data-tip="重命名"
-          aria-label={`重命名第 ${index + 1} 页：${page.filename}`}
+          data-tip={t("重命名")}
+          aria-label={t("重命名第 {{n}} 页：{{filename}}", {
+            n: index + 1,
+            filename: page.filename,
+          })}
         >
           <PencilIcon size={13} />
         </button>
         <button
           className="row-del"
           onClick={() => onRemove(index)}
-          data-tip="删除"
-          aria-label={`删除第 ${index + 1} 页：${page.filename}`}
+          data-tip={t("删除")}
+          aria-label={t("删除第 {{n}} 页：{{filename}}", {
+            n: index + 1,
+            filename: page.filename,
+          })}
         >
           <TrashIcon size={13} />
         </button>
@@ -439,6 +453,7 @@ const SortableCard = memo(function SortableCard({
     id: page.path,
     disabled: selectMode,
   });
+  const t = useT();
   const rn = useInlineRename(page.filename, (stem) => onRename(index, stem));
 
   const handleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -467,7 +482,7 @@ const SortableCard = memo(function SortableCard({
           onDoubleClick={() => {
             if (!selectMode) onPreview(index);
           }}
-          title="双击查看大图"
+          title={t("双击查看大图")}
         >
           <Thumb page={page} className="card-thumb" />
           {selectMode ? (
@@ -480,7 +495,7 @@ const SortableCard = memo(function SortableCard({
           {chapterName && (
             <span
               className={`chapter-badge over card-chapter-badge ch-${chapterColor}`}
-              title={`所属：${chapterName}`}
+              title={t("所属：{{name}}", { name: chapterName })}
             >
               {chapterName}
             </span>
@@ -489,16 +504,22 @@ const SortableCard = memo(function SortableCard({
         <button
           className="card-edit"
           onClick={rn.start}
-          data-tip="重命名"
-          aria-label={`重命名第 ${index + 1} 页：${page.filename}`}
+          data-tip={t("重命名")}
+          aria-label={t("重命名第 {{n}} 页：{{filename}}", {
+            n: index + 1,
+            filename: page.filename,
+          })}
         >
           <PencilIcon size={12} />
         </button>
         <button
           className="card-del"
           onClick={() => onRemove(index)}
-          data-tip="删除"
-          aria-label={`删除第 ${index + 1} 页：${page.filename}`}
+          data-tip={t("删除")}
+          aria-label={t("删除第 {{n}} 页：{{filename}}", {
+            n: index + 1,
+            filename: page.filename,
+          })}
         >
           <TrashIcon size={12} />
         </button>
@@ -512,7 +533,7 @@ const SortableCard = memo(function SortableCard({
                 onChange={(e) => rn.setDraft(e.target.value)}
                 onBlur={rn.commit}
                 onKeyDown={rn.onKeyDown}
-                aria-label={`重命名第 ${index + 1} 页`}
+                aria-label={t("重命名第 {{n}} 页", { n: index + 1 })}
               />
               {rn.ext && <span className="rename-ext">{rn.ext}</span>}
             </span>

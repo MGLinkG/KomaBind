@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/i18n";
 import type { ComicTask } from "@/types";
 import { CollapseIcon, ExpandIcon, PencilIcon, PlusIcon, ScanIcon } from "./Icons";
 
@@ -28,7 +29,8 @@ export default function Sidebar({
   onCreateTask,
   onRemove,
 }: SidebarProps) {
-  const toggleLabel = collapsed ? "展开任务队列" : "收起任务队列";
+  const tr = useT();
+  const toggleLabel = collapsed ? tr("展开任务队列") : tr("收起任务队列");
 
   // 任务名行内重命名状态
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -69,7 +71,9 @@ export default function Sidebar({
     <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
       <div className="sidebar-head">
         <div className="sidebar-toprow">
-          {!collapsed && <div className="sidebar-title">任务队列 · {tasks.length}</div>}
+          {!collapsed && (
+            <div className="sidebar-title">{tr("任务队列 · {{n}}", { n: tasks.length })}</div>
+          )}
           <button
             className="btn btn-icon btn-ghost sidebar-toggle"
             onClick={onToggle}
@@ -85,35 +89,41 @@ export default function Sidebar({
             className={`btn btn-tonal btn-sm ${collapsed ? "rail-btn" : ""}`}
             onClick={onScan}
             disabled={busy}
-            title="扫描文件夹（每个子目录一本）"
-            aria-label="扫描文件夹"
+            title={tr("扫描文件夹（每个子目录一本）")}
+            aria-label={tr("扫描文件夹")}
           >
-            {collapsed ? <ScanIcon size={16} /> : "扫描文件夹"}
+            {collapsed ? <ScanIcon size={16} /> : tr("扫描文件夹")}
           </button>
           <button
             className={`btn btn-ghost btn-sm ${collapsed ? "rail-btn" : ""}`}
             onClick={onCreateTask}
             disabled={busy}
-            title="创建任务（选择文件夹或图片）"
-            aria-label="创建任务"
+            title={tr("创建任务（选择文件夹或图片）")}
+            aria-label={tr("创建任务")}
           >
-            {collapsed ? <PlusIcon size={16} /> : "创建任务"}
+            {collapsed ? <PlusIcon size={16} /> : tr("创建任务")}
           </button>
         </div>
       </div>
 
       {collapsed ? (
         <div className="sidebar-rail">
-          {tasks.map((t) => (
+          {tasks.map((task) => (
             <button
-              key={t.id}
-              className={`rail-dot ${t.id === activeId ? "active" : ""}`}
-              onClick={() => onSelect(t.id)}
-              title={`${t.title || "未命名"} · ${t.pages.length} 页`}
-              aria-label={`${t.title || "未命名"}，${t.pages.length} 页`}
-              aria-current={t.id === activeId ? "true" : undefined}
+              key={task.id}
+              className={`rail-dot ${task.id === activeId ? "active" : ""}`}
+              onClick={() => onSelect(task.id)}
+              title={tr("{{title}} · {{n}} 页", {
+                title: task.title || tr("未命名"),
+                n: task.pages.length,
+              })}
+              aria-label={tr("{{title}}，{{n}} 页", {
+                title: task.title || tr("未命名"),
+                n: task.pages.length,
+              })}
+              aria-current={task.id === activeId ? "true" : undefined}
             >
-              {t.pages.length}
+              {task.pages.length}
             </button>
           ))}
         </div>
@@ -121,75 +131,79 @@ export default function Sidebar({
         <div className="task-list">
           {tasks.length === 0 ? (
             <div className="sidebar-empty">
-              还没有任务。
+              {tr("还没有任务。")}
               <br />
-              扫描文件夹自动生成多本，
+              {tr("扫描文件夹自动生成多本，")}
               <br />
-              或创建任务新建一本。
+              {tr("或创建任务新建一本。")}
             </div>
           ) : (
-            tasks.map((t) => (
+            tasks.map((task) => (
               <div
-                key={t.id}
-                className={`task-item ${t.id === activeId ? "active" : ""}`}
-                onClick={() => onSelect(t.id)}
+                key={task.id}
+                className={`task-item ${task.id === activeId ? "active" : ""}`}
+                onClick={() => onSelect(task.id)}
                 role="button"
                 tabIndex={0}
               >
-                {t.id === editingId ? (
+                {task.id === editingId ? (
                   <input
                     ref={inputRef}
                     className="task-rename-input"
                     value={draftTitle}
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
-                    onBlur={() => commitRename(t)}
+                    onBlur={() => commitRename(task)}
                     onChange={(e) => setDraftTitle(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing) return;
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        commitRename(t);
+                        commitRename(task);
                       } else if (e.key === "Escape") {
                         e.preventDefault();
                         cancelRename();
                       }
                     }}
-                    aria-label="重命名任务"
+                    aria-label={tr("重命名任务")}
                   />
                 ) : (
                   <span
                     className="t-title"
-                    title={t.title}
+                    title={task.title}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      startRename(t);
+                      startRename(task);
                     }}
                   >
-                    {t.title || "未命名"}
+                    {task.title || tr("未命名")}
                   </span>
                 )}
-                {t.id !== editingId && <span className="t-count">{t.pages.length}p</span>}
-                {t.id !== editingId && (
+                {task.id !== editingId && <span className="t-count">{task.pages.length}p</span>}
+                {task.id !== editingId && (
                   <>
                     <button
                       className="t-edit"
-                      title="重命名"
-                      aria-label={`重命名任务 ${t.title || "未命名"}`}
+                      title={tr("重命名")}
+                      aria-label={tr("重命名任务 {{title}}", {
+                        title: task.title || tr("未命名"),
+                      })}
                       onClick={(e) => {
                         e.stopPropagation();
-                        startRename(t);
+                        startRename(task);
                       }}
                     >
                       <PencilIcon size={13} />
                     </button>
                     <button
                       className="t-del"
-                      title="移除任务"
-                      aria-label={`移除任务 ${t.title || "未命名"}`}
+                      title={tr("移除任务")}
+                      aria-label={tr("移除任务 {{title}}", {
+                        title: task.title || tr("未命名"),
+                      })}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onRemove(t.id);
+                        onRemove(task.id);
                       }}
                     >
                       ×

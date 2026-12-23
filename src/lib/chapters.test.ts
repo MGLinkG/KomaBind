@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguagePref } from "@/i18n";
 import {
   addChapter,
   buildChapterTask,
@@ -18,6 +19,11 @@ import {
   unassignedPages,
 } from "./chapters";
 import type { Chapter, ComicTask, PageImage } from "@/types";
+
+// 该文件遗留断言基于中文界面文案；英文行为在 src/i18n/i18n.test.ts 中单独覆盖。
+beforeEach(() => {
+  setLanguagePref("zh");
+});
 
 function pages(n: number): PageImage[] {
   return Array.from({ length: n }, (_, i) => ({

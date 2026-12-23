@@ -1,4 +1,5 @@
 /** 前端文件名工具：自然排序、非法字符清洗（与 Rust 端 packer::sanitize_filename 规则保持一致）。 */
+import { translate as tr } from "@/i18n";
 
 /** 自然排序（2 在 10 前）。 */
 export function naturalCompare(a: string, b: string): number {
@@ -16,7 +17,7 @@ export function sanitizeFilename(name: string): string {
     .replace(/[\u0000-\u001f\u007f]/g, "_")
     .trim()
     .replace(/[ .]+$/g, "");
-  if (!cleaned) return "未命名";
+  if (!cleaned) return tr("未命名");
   return WINDOWS_RESERVED.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 

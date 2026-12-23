@@ -37,12 +37,18 @@ async fn pick_directory(app: AppHandle, title: Option<String>) -> Result<Option<
 }
 
 /// 打开图片多选框（仅图片扩展名）；选中的文件登记为可读文件。
+/// 标题与过滤器名称由前端按界面语言传入，未传时回退中文默认值。
 #[tauri::command]
-async fn pick_import_paths(app: AppHandle, title: Option<String>) -> Result<Vec<String>, String> {
+async fn pick_import_paths(
+    app: AppHandle,
+    title: Option<String>,
+    filter_label: Option<String>,
+) -> Result<Vec<String>, String> {
+    let filter_label = filter_label.unwrap_or_else(|| "漫画图片".to_string());
     let mut builder = app
         .dialog()
         .file()
-        .add_filter("漫画图片", &["jpg", "jpeg", "png", "webp", "gif", "bmp"]);
+        .add_filter(filter_label, &["jpg", "jpeg", "png", "webp", "gif", "bmp"]);
     if let Some(t) = title {
         builder = builder.set_title(t);
     }
@@ -63,14 +69,23 @@ async fn pick_import_paths(app: AppHandle, title: Option<String>) -> Result<Vec<
 }
 
 /// 打开保存对话框（仅 .cbz）；只返回路径，不登记为可读路径（后端另有输出扩展名校验）。
+/// 标题与过滤器名称由前端按界面语言传入，未传时回退中文默认值。
 #[tauri::command]
-async fn pick_save_path(app: AppHandle, default_name: String) -> Result<Option<String>, String> {
+async fn pick_save_path(
+    app: AppHandle,
+    default_name: String,
+    title: Option<String>,
+    filter_label: Option<String>,
+) -> Result<Option<String>, String> {
     let picked = app
         .dialog()
         .file()
-        .set_title("保存 CBZ")
+        .set_title(title.unwrap_or_else(|| "保存 CBZ".to_string()))
         .set_file_name(default_name)
-        .add_filter("CBZ 漫画包", &["cbz"])
+        .add_filter(
+            filter_label.unwrap_or_else(|| "CBZ 漫画包".to_string()),
+            &["cbz"],
+        )
         .blocking_save_file();
     match picked {
         None => Ok(None),

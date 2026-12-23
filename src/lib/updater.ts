@@ -6,6 +6,7 @@
 import { useCallback, useRef, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
+import { translate as tr } from "@/i18n";
 
 /** 新版本信息（用于展示版本号、发布日期与更新说明）。 */
 export interface UpdateInfo {
@@ -74,8 +75,12 @@ export function downloadPercent(downloaded: number, total?: number): number | nu
 export function formatDownloadProgress(downloaded: number, total?: number): string {
   const pct = downloadPercent(downloaded, total);
   const done = formatUpdateSize(downloaded);
-  if (pct === null || total === undefined) return `已下载 ${done}`;
-  return `${done} / ${formatUpdateSize(total)}（${pct}%）`;
+  if (pct === null || total === undefined) return tr("已下载 {{size}}", { size: done });
+  return tr("{{done}} / {{total}}（{{pct}}%）", {
+    done,
+    total: formatUpdateSize(total),
+    pct,
+  });
 }
 
 /** 当前是否为 Windows（Windows 安装更新后会退出并由安装器自动重启）。 */
@@ -83,27 +88,31 @@ export function isWindowsPlatform(): boolean {
   return typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
 }
 
-/** 把插件返回的英文错误转换为面向用户的中文提示。 */
+/** 把插件返回的英文错误转换为面向用户的本地化提示。 */
 export function describeUpdateError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   const lower = raw.toLowerCase();
   if (/signature|minisign|verif/.test(lower)) {
-    return "更新包签名校验失败，已取消安装。请稍后重试或前往 Releases 手动下载。";
+    return tr("更新包签名校验失败，已取消安装。请稍后重试或前往 Releases 手动下载。");
   }
   if (/permission|denied|not permitted|read-only/.test(lower)) {
-    return "没有写入安装位置的权限。请确认应用位于「应用程序」文件夹后重试，或前往 Releases 手动下载。";
+    return tr(
+      "没有写入安装位置的权限。请确认应用位于「应用程序」文件夹后重试，或前往 Releases 手动下载。",
+    );
   }
   if (/release json|status code|invalid json|http \d{3}|\b404\b/.test(lower)) {
-    return "暂时无法获取更新信息：服务端未提供有效的更新清单。请稍后重试，或前往 Releases 手动下载。";
+    return tr(
+      "暂时无法获取更新信息：服务端未提供有效的更新清单。请稍后重试，或前往 Releases 手动下载。",
+    );
   }
   if (/network|timed? ?out|timeout|connect|dns|request|fetch/.test(lower)) {
-    return "无法获取更新，请检查网络连接后重试。";
+    return tr("无法获取更新，请检查网络连接后重试。");
   }
   if (/extract|unzip|archive|tar|decompress/.test(lower)) {
-    return "更新包解压失败，请重试或前往 Releases 手动下载。";
+    return tr("更新包解压失败，请重试或前往 Releases 手动下载。");
   }
   const short = raw.length > 160 ? `${raw.slice(0, 160)}…` : raw;
-  return short ? `更新失败：${short}` : "更新失败，请稍后重试。";
+  return short ? tr("更新失败：{{detail}}", { detail: short }) : tr("更新失败，请稍后重试。");
 }
 
 function toInfo(update: Update): UpdateInfo {

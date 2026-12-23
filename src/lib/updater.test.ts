@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setLanguagePref } from "@/i18n";
 import {
   describeUpdateError,
   downloadPercent,
   formatDownloadProgress,
   formatUpdateSize,
 } from "./updater";
+
+// 以下断言基于中文界面文案；英文行为在 src/i18n/i18n.test.ts 中覆盖。
+beforeEach(() => {
+  setLanguagePref("zh");
+});
 
 describe("下载进度计算", () => {
   it("总大小已知时返回向下取整的百分比并夹紧到 0–100", () => {

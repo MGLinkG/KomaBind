@@ -4,7 +4,7 @@
 涵盖 KomaBind 发布包中包含的全部第三方开源依赖（前端 npm 包与 Rust crates）。
 KomaBind 自身的许可见随包附带的 `LICENSE`（MIT）。
 
-- 依赖总数：590（npm 100 项，Cargo 490 项）
+- 依赖总数：593（npm 103 项，Cargo 490 项）
 - 许可证表达式：33 种
 
 未修改的第三方依赖源码均按各自许可证从上游获取：npm 包见 `https://registry.npmjs.org/<包名>/-/<包名>-<版本>.tgz`，
@@ -178,7 +178,7 @@ Rust crate 见 `https://crates.io/crates/<包名>/<版本>`（含适用 MPL-2.0�
 - `npm:semver@6.3.2`
 - `npm:yallist@3.1.1`
 
-### MIT（199）
+### MIT（202）
 
 - `cargo:atk@0.19.0`
 - `cargo:atk-sys@0.19.0`
@@ -355,6 +355,8 @@ Rust crate 见 `https://crates.io/crates/<包名>/<版本>`（含适用 MPL-2.0�
 - `npm:fdir@6.5.0`
 - `npm:fsevents@2.3.3`
 - `npm:gensync@1.0.0-beta.2`
+- `npm:html-parse-stringify@4.0.1`
+- `npm:i18next@27.2.16`
 - `npm:js-tokens@4.0.0`
 - `npm:jsesc@3.1.0`
 - `npm:json5@2.2.3`
@@ -368,6 +370,7 @@ Rust crate 见 `https://crates.io/crates/<包名>/<版本>`（含适用 MPL-2.0�
 - `npm:postcss@8.5.35`
 - `npm:react@18.3.1`
 - `npm:react-dom@18.3.1`
+- `npm:react-i18next@18.0.4`
 - `npm:react-refresh@0.17.0`
 - `npm:rollup@4.71.1`
 - `npm:scheduler@0.23.2`

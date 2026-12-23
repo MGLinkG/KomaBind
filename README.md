@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="./src-tauri/icons/KomaBind-logo.jpg" alt="KomaBind Logo" width="128" />
+简体中文 | [English](./README.en.md)
+
+<img src="./src-tauri/icons/icon.png" alt="KomaBind Logo" width="128" />
 
 <h1>KomaBind</h1>
 
@@ -17,7 +19,7 @@
 - **分话**：在分话视图或列表/网格勾选页面建「话」，一话一 CBZ；可拖动单页或已选多页在话与未分组间移动（移空的话自动移除，可撤销）。
 - **裁剪**：全屏查看器内拖动裁剪框（自由或 1:1 / 3:4 / 4:3 / 2:3），可把同一比例区域应用到本话 / 已选 / 全部页面；非破坏性（不改原图），支持撤销，导出时按原格式重编码；GIF 暂不支持。
 - **输出**：补零重命名、`ComicInfo.xml`、阅读方向、STORE 流式写 ZIP（不二次压缩）。
-- **体验**：缩略图缓存与预热、浅 / 深 / 纯黑主题、单实例唤醒、全中文安装界面、应用内验签更新。
+- **体验**：缩略图缓存与预热、浅 / 深 / 纯黑主题、中文 / 英文界面（默认跟随系统，可在「设置 → 外观 → 语言」切换）、单实例唤醒、应用内验签更新。
 
 支持 JPG / PNG / WebP / GIF / BMP，输出 `.cbz`。
 
