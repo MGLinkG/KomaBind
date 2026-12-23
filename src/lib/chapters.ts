@@ -293,6 +293,83 @@ export function planTaskExport(
   };
 }
 
+/** 分话页归属移动的目标：某个已有话，或未分组。 */
+export type ChapterMoveTarget =
+  | { type: "chapter"; id: string }
+  | { type: "unassigned" };
+
+/** 分话页归属移动的结果（用于界面提示与撤销）。 */
+export interface ChapterMoveResult {
+  /** 移动后的分话列表；无实际变化时返回原数组引用 */
+  chapters: Chapter[];
+  /** 实际发生归属变化的页面路径（按整本页序） */
+  movedPaths: string[];
+  /** 因页面被全部移出而自动移除的原话及其原索引（按原顺序） */
+  removed: { chapter: Chapter; index: number }[];
+  /** 移入的话名；移出到未分组或目标不存在时为 null */
+  targetName: string | null;
+}
+
+/**
+ * 把若干页移动到目标话或未分组：
+ * - 已在目标话 / 已是未分组的页面会被忽略（不计入 movedPaths）；
+ * - 目标话内页序与整本页序保持一致；
+ * - 原话被移空时自动删除，并在 removed 中记录原话与原位置；
+ * - 无实际变化时返回原 chapters 引用，便于调用方跳过状态更新与提示。
+ */
+export function movePagesBetweenChapters(
+  chapters: Chapter[],
+  pages: PageImage[],
+  paths: Iterable<string>,
+  target: ChapterMoveTarget,
+): ChapterMoveResult {
+  const order = new Map<string, number>();
+  pages.forEach((p, i) => order.set(p.path, i));
+
+  const wanted = new Set<string>();
+  for (const path of paths) {
+    if (order.has(path)) wanted.add(path);
+  }
+  const wantedSorted = [...wanted].sort((a, b) => order.get(a)! - order.get(b)!);
+
+  const targetChapter =
+    target.type === "chapter" ? chapters.find((c) => c.id === target.id) : undefined;
+  if (target.type === "chapter" && !targetChapter) {
+    return { chapters, movedPaths: [], removed: [], targetName: null };
+  }
+  const targetId = target.type === "chapter" ? target.id : null;
+
+  const owners = new Map<string, string>();
+  for (const c of chapters) {
+    for (const p of c.paths) owners.set(p, c.id);
+  }
+  const effective = wantedSorted.filter((p) => (owners.get(p) ?? null) !== targetId);
+  const targetName = targetChapter?.name ?? null;
+  if (effective.length === 0) {
+    return { chapters, movedPaths: [], removed: [], targetName };
+  }
+
+  const moving = new Set(effective);
+  const removed: { chapter: Chapter; index: number }[] = [];
+  const next: Chapter[] = [];
+  chapters.forEach((c, index) => {
+    if (c.id === targetId) {
+      const merged = new Set([...c.paths, ...effective].filter((p) => order.has(p)));
+      const nextPaths = [...merged].sort((a, b) => order.get(a)! - order.get(b)!);
+      next.push({ ...c, paths: nextPaths });
+      return;
+    }
+    const kept = c.paths.filter((p) => !moving.has(p));
+    if (kept.length === 0) {
+      removed.push({ chapter: c, index });
+      return;
+    }
+    next.push(kept.length === c.paths.length ? c : { ...c, paths: kept });
+  });
+
+  return { chapters: next, movedPaths: effective, removed, targetName };
+}
+
 /** 选中页对已有分话的影响（用于创建话弹窗提示）。 */
 export interface ChapterSelectionImpact {
   /** 原话名称 */

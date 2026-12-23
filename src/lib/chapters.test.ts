@@ -7,6 +7,7 @@ import {
   chapterNumberFromName,
   chapterRangeLabel,
   defaultChapterName,
+  movePagesBetweenChapters,
   parseChapterNumber,
   planTaskExport,
   removePathsFromChapters,
@@ -231,6 +232,128 @@ describe("话内页面顺序、范围与导出", () => {
     ).toEqual([
       { name: "第一话", moved: 2, emptied: true },
       { name: "第二话", moved: 1, emptied: false },
+    ]);
+  });
+});
+
+describe("分话拖拽归属移动", () => {
+  const ps = pages(6);
+  const before = (): Chapter[] => [
+    { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+    { id: "b", name: "第二话", paths: ["/comic/003.jpg", "/comic/004.jpg"] },
+  ];
+
+  it("移入其他话：从原话移出并按整本页序加入目标话", () => {
+    const result = movePagesBetweenChapters(before(), ps, ["/comic/002.jpg"], {
+      type: "chapter",
+      id: "b",
+    });
+    expect(result.movedPaths).toEqual(["/comic/002.jpg"]);
+    expect(result.removed).toEqual([]);
+    expect(result.targetName).toBe("第二话");
+    expect(result.chapters).toEqual([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/002.jpg", "/comic/003.jpg", "/comic/004.jpg"] },
+    ]);
+  });
+
+  it("未分组页移入话：按整本页序插入目标话", () => {
+    const result = movePagesBetweenChapters(before(), ps, ["/comic/006.jpg"], {
+      type: "chapter",
+      id: "b",
+    });
+    expect(result.movedPaths).toEqual(["/comic/006.jpg"]);
+    expect(result.chapters).toEqual([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg", "/comic/004.jpg", "/comic/006.jpg"] },
+    ]);
+  });
+
+  it("移出到未分组：从所有话移除，原话被移空自动删除并记录位置", () => {
+    const chapters: Chapter[] = [
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg", "/comic/004.jpg"] },
+      { id: "c", name: "第三话", paths: ["/comic/005.jpg"] },
+    ];
+    const result = movePagesBetweenChapters(
+      chapters,
+      ps,
+      ["/comic/001.jpg", "/comic/003.jpg", "/comic/006.jpg"],
+      { type: "unassigned" },
+    );
+    expect(result.movedPaths).toEqual(["/comic/001.jpg", "/comic/003.jpg"]);
+    expect(result.targetName).toBeNull();
+    expect(result.removed).toEqual([{ chapter: chapters[0], index: 0 }]);
+    expect(result.chapters).toEqual([
+      { id: "b", name: "第二话", paths: ["/comic/004.jpg"] },
+      { id: "c", name: "第三话", paths: ["/comic/005.jpg"] },
+    ]);
+  });
+
+  it("无实际变化时返回原数组引用", () => {
+    const chapters = before();
+    const sameTarget = movePagesBetweenChapters(chapters, ps, ["/comic/003.jpg"], {
+      type: "chapter",
+      id: "b",
+    });
+    expect(sameTarget.chapters).toBe(chapters);
+    expect(sameTarget.movedPaths).toEqual([]);
+    expect(sameTarget.targetName).toBe("第二话");
+
+    const alreadyUnassigned = movePagesBetweenChapters(
+      chapters,
+      ps,
+      ["/comic/005.jpg", "/comic/006.jpg"],
+      { type: "unassigned" },
+    );
+    expect(alreadyUnassigned.chapters).toBe(chapters);
+    expect(alreadyUnassigned.movedPaths).toEqual([]);
+  });
+
+  it("忽略不存在的目标话与不在页序中的路径", () => {
+    const chapters = before();
+    const missing = movePagesBetweenChapters(chapters, ps, ["/comic/001.jpg"], {
+      type: "chapter",
+      id: "missing",
+    });
+    expect(missing.chapters).toBe(chapters);
+    expect(missing.movedPaths).toEqual([]);
+    expect(missing.targetName).toBeNull();
+
+    const unknownPath = movePagesBetweenChapters(chapters, ps, ["/comic/999.jpg"], {
+      type: "chapter",
+      id: "b",
+    });
+    expect(unknownPath.chapters).toBe(chapters);
+    expect(unknownPath.movedPaths).toEqual([]);
+  });
+
+  it("同时移动多页并合并去重", () => {
+    const result = movePagesBetweenChapters(
+      before(),
+      ps,
+      ["/comic/002.jpg", "/comic/002.jpg", "/comic/001.jpg", "/comic/005.jpg"],
+      { type: "chapter", id: "b" },
+    );
+    expect(result.movedPaths).toEqual([
+      "/comic/001.jpg",
+      "/comic/002.jpg",
+      "/comic/005.jpg",
+    ]);
+    expect(result.removed.map((r) => r.chapter.name)).toEqual(["第一话"]);
+    expect(result.removed[0].index).toBe(0);
+    expect(result.chapters).toEqual([
+      {
+        id: "b",
+        name: "第二话",
+        paths: [
+          "/comic/001.jpg",
+          "/comic/002.jpg",
+          "/comic/003.jpg",
+          "/comic/004.jpg",
+          "/comic/005.jpg",
+        ],
+      },
     ]);
   });
 });

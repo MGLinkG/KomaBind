@@ -11,6 +11,7 @@ import {
   chapterFileStem,
   defaultChapterName,
   selectionChapterImpact,
+  type ChapterMoveTarget,
   type ChapterSelectionImpact,
 } from "@/lib/chapters";
 import {
@@ -44,6 +45,8 @@ interface TaskEditorProps {
   onOptionsChange: (patch: Partial<PackOptions>) => void;
   /** 创建一话：name 话名，paths 选中页路径（整本页序），exportNow 是否立即导出 CBZ */
   onCreateChapter: (name: string, paths: string[], exportNow: boolean) => void;
+  /** 分话视图拖拽调整页归属：移入目标话或移出为未分组 */
+  onMoveChapterPages: (paths: string[], target: ChapterMoveTarget) => void;
   onRenameChapter: (id: string, name: string) => void;
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
@@ -231,6 +234,7 @@ export default function TaskEditor({
   onRenamePage,
   onOptionsChange,
   onCreateChapter,
+  onMoveChapterPages,
   onRenameChapter,
   onRemoveChapter,
   onExportChapter,
@@ -268,12 +272,12 @@ export default function TaskEditor({
   const zoomStep = (dir: -1 | 1) => setZoomIndex(zoomIdx + dir);
   const resetZoom = () => setZoomIndex(defaultZoomIndex(zoomView));
 
-  // 切换任务时退出选择、关闭弹窗，避免把上一本的选中页带到新任务
+  // 切换任务或切换视图时退出选择、清空勾选并关闭弹窗，避免选中状态跨视图残留
   useEffect(() => {
     setSelectMode(false);
     setSelected(new Set());
     setChapterDialogOpen(false);
-  }, [task.id]);
+  }, [task.id, viewMode]);
 
   // 页序变化（删除/重命名等）后清理已不存在的选中路径
   useEffect(() => {
@@ -324,17 +328,12 @@ export default function TaskEditor({
     setSelectMode(true);
   };
 
-  /** 从分话视图进入选择：切回列表视图并开启选择模式 */
+  /** 从分话视图进入选择：停留在分话视图并开启选择模式 */
   const startSelect = () => {
-    onViewModeChange("list");
     enterSelect();
   };
 
   const handleViewChange = (next: EditorView) => {
-    if (next === "chapters") {
-      setSelectMode(false);
-      setSelected(new Set());
-    }
     onViewModeChange(next);
   };
 
@@ -372,7 +371,11 @@ export default function TaskEditor({
         /* 选择模式操作条：替换常规工具条 */
         <div className="float-bar select-bar" role="toolbar" aria-label="分话选择">
           <span className="sb-badge">分话选择</span>
-          <span className="sb-hint">点击勾选 · Shift 连选</span>
+          <span className="sb-hint">
+            {viewMode === "chapters"
+              ? "点击勾选 · Shift 连选 · 拖动已选页整组移动"
+              : "点击勾选 · Shift 连选"}
+          </span>
           <span className="sb-count">
             已选 <b>{selected.size}</b> 页
           </span>
@@ -558,6 +561,10 @@ export default function TaskEditor({
         <ChapterView
           task={task}
           busy={busy}
+          selectMode={selectMode}
+          selectedPaths={selected}
+          onSelectionChange={setSelected}
+          onMovePages={onMoveChapterPages}
           onRenameChapter={onRenameChapter}
           onRemoveChapter={onRemoveChapter}
           onExportChapter={onExportChapter}

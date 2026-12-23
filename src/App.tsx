@@ -38,12 +38,14 @@ import {
   buildChapterTask,
   chapterFileStem,
   defaultChapterName,
+  movePagesBetweenChapters,
   newChapterId,
   planTaskExport,
   removeChapter as removeChapterFromList,
   removePathsFromChapters,
   renameChapter,
   renamePathInChapters,
+  type ChapterMoveTarget,
 } from "@/lib/chapters";
 import { useAppearance } from "@/lib/appearance";
 import {
@@ -804,10 +806,52 @@ export default function App() {
       if (removedNames.length > 0) {
         msg += `，原「${removedNames.join("」「")}」已无页面自动移除`;
       }
-      pushToast("ok", msg, { label: "查看分话", onClick: () => setViewMode("chapters") });
+      pushToast(
+        "ok",
+        msg,
+        viewMode === "chapters"
+          ? undefined
+          : { label: "查看分话", onClick: () => setViewMode("chapters") },
+      );
       if (exportNow) await exportChapterTask(nextTask, saved);
     },
-    [activeTask, exportChapterTask, pushToast],
+    [activeTask, exportChapterTask, pushToast, viewMode],
+  );
+
+  /** 分话视图拖拽调整归属：移动后提示条支持撤销，恢复操作前的话列表（含被移空自动移除的话）。 */
+  const handleMoveChapterPages = useCallback(
+    (paths: string[], target: ChapterMoveTarget) => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const before = task.chapters;
+      const result = movePagesBetweenChapters(before, task.pages, paths, target);
+      if (result.movedPaths.length === 0) return;
+      const nextTask: ComicTask = { ...task, chapters: result.chapters };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
+
+      const count = result.movedPaths.length;
+      const base =
+        target.type === "chapter"
+          ? `已将 ${count} 页移入「${result.targetName ?? ""}」`
+          : `已将 ${count} 页移出话，变为未分组`;
+      const removed = result.removed.map((r) => r.chapter.name);
+      const msg =
+        removed.length > 0
+          ? `${base}，「${removed.join("」「")}」已无页面自动移除`
+          : base;
+      pushToast("ok", msg, {
+        label: "撤销",
+        onClick: () => {
+          setTasks((prev) =>
+            prev.map((t) => {
+              if (t.id !== task.id || t.chapters !== nextTask.chapters) return t;
+              return { ...t, chapters: before };
+            }),
+          );
+        },
+      });
+    },
+    [activeTask, pushToast],
   );
 
   const handleRenameChapter = useCallback(
@@ -1003,6 +1047,7 @@ export default function App() {
               onRenamePage={handleRenamePage}
               onOptionsChange={updateOptions}
               onCreateChapter={handleCreateChapter}
+              onMoveChapterPages={handleMoveChapterPages}
               onRenameChapter={handleRenameChapter}
               onRemoveChapter={handleRemoveChapter}
               onExportChapter={handleExportChapter}
