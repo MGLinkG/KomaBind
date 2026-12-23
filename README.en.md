@@ -65,4 +65,16 @@ scripts/      # DMG, latest.json, and signing scripts
 
 Open source under the [MIT License](./LICENSE), with no third-party assets. Installers bundle `LICENSE` and the [third-party license list](./THIRD-PARTY-LICENSES.md) (run `npm run licenses` after updating dependencies); everything runs locally, paths are validated against an allowlist, only `.cbz` is written, and updates are public-key verified. The Windows build is not code-signed and the macOS build is not notarized. See [SECURITY.md](./SECURITY.md) and [CONTRIBUTING.md](./CONTRIBUTING.md) for details.
 
+## Disclaimer
+
+**By using this project you acknowledge that you have read, understood, and agreed to the following.**
+
+- **Purpose**: KomaBind is purely a local tool for organizing manga images you already have and packing them into CBZ archives. It does **not** provide, host, or distribute any manga content, and offers no download sources, scrapers, cracking, or features that bypass platform restrictions. Apart from update checks, it makes no network requests.
+- **Copyright and authorization**: Imported images remain the property of their respective authors and rights holders. Ensure you have the legal right or authorization to process them, and use them only for lawful purposes such as personal reading or backup. Do not use this tool to produce or distribute pirated content. Any liability arising from the content you process or how you use the tool rests solely with you.
+- **Provided "as is"**: Released under the [MIT License](./LICENSE) "as is", without warranty of any kind. Packing, cropping, renaming, and overwriting exports may modify or replace files, so back up originals first. Any file corruption, data loss, reader compatibility issues, or other damages are your sole responsibility.
+- **Third-party components**: The software includes third-party open-source components and relies on the system WebView; generated CBZ files may be read by third-party readers such as Tachiyomi / Komga / Kavita, which are the responsibility of their respective providers.
+- **Distribution and updates**: Installers are not code-signed on Windows or notarized by Apple, and updates come only from official Releases. Verify `SHA256SUMS.txt` and `.sig` after downloading.
+
+See [DISCLAIMER.md](./DISCLAIMER.md) for the full terms.
+
 [MIT](./LICENSE) © KomaBind contributors
