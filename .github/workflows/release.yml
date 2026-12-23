@@ -169,7 +169,8 @@ jobs:
           cat SHA256SUMS.txt
 
       # 发布说明来源优先级：
-      # 1) 仓库内 .github/release-notes/<tag>.md（发布前随代码一起提交）；
+      # 1) 仓库内 .github/release-notes/<tag>.md（发布前随代码一起提交，格式见 TEMPLATE.md：
+      #    正文不重复写版本小标题，「新增」与「修改」分开说明）；
       # 2) 带注释标签的说明文字（至少两行非空内容才视为有效说明）；
       # 3) 都未提供时交给 GitHub 按提交历史自动生成变更列表。
       - name: Resolve release notes
