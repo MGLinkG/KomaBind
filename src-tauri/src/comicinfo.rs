@@ -54,6 +54,7 @@ mod tests {
             pages: vec![PageImage {
                 path: "1".into(),
                 filename: "1.jpg".into(),
+                crop: None,
             }],
             source_dir: None,
         }

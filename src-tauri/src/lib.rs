@@ -1,11 +1,12 @@
 mod access;
 mod comicinfo;
+mod crop;
 mod models;
 mod packer;
 mod scanner;
 mod thumbnails;
 
-use models::{ComicTask, PackOptions, PackResult, PageImage};
+use models::{ComicTask, CropRect, PackOptions, PackResult, PageImage};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, DragDropEvent, Manager, WindowEvent};
@@ -227,15 +228,20 @@ fn pack_batch(
 }
 
 /// 获取（必要时生成）列表 / 网格缩略图，返回缓存文件路径。
+/// `crop` 为非破坏性裁剪区域（相对比例），传入时返回裁剪后的缩略图；不同区域分别缓存。
 /// 解码与缩放放在阻塞线程池执行，避免大图解码阻塞主线程与界面；
 /// 仅允许对会话白名单内的图片生成缩略图，防止被当作任意图片读取通道。
 #[tauri::command]
-async fn get_thumbnail(app: AppHandle, path: String) -> Result<String, String> {
+async fn get_thumbnail(
+    app: AppHandle,
+    path: String,
+    crop: Option<CropRect>,
+) -> Result<String, String> {
     access::ensure_authorized(Path::new(&path))?;
     let dir = thumbnails::cache_dir(&app)?;
     let src = PathBuf::from(path);
     let out = tauri::async_runtime::spawn_blocking(move || {
-        let (out, generated) = thumbnails::ensure_thumbnail_in(&dir, &src)?;
+        let (out, generated) = thumbnails::ensure_thumbnail_in(&dir, &src, crop.as_ref())?;
         if generated {
             thumbnails::maybe_evict(&dir);
         }

@@ -21,7 +21,8 @@ import {
   zoomLevels,
   zoomPercentLabel,
 } from "@/lib/zoom";
-import type { ComicTask, PackOptions, PageImage } from "@/types";
+import type { CropScope } from "@/lib/crop";
+import type { ComicTask, CropRect, PackOptions, PageImage } from "@/types";
 
 /** 编辑区视图：列表 / 网格 / 分话（按话分组展示与导出）。 */
 export type EditorView = PageViewMode | "chapters";
@@ -47,6 +48,8 @@ interface TaskEditorProps {
   onCreateChapter: (name: string, paths: string[], exportNow: boolean) => void;
   /** 分话视图拖拽调整页归属：移入目标话或移出为未分组 */
   onMoveChapterPages: (paths: string[], target: ChapterMoveTarget) => void;
+  /** 应用非破坏性裁剪到指定页面集合（crop 为 null 表示恢复原图） */
+  onCropPages: (paths: string[], crop: CropRect | null) => void;
   onRenameChapter: (id: string, name: string) => void;
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
@@ -235,6 +238,7 @@ export default function TaskEditor({
   onOptionsChange,
   onCreateChapter,
   onMoveChapterPages,
+  onCropPages,
   onRenameChapter,
   onRemoveChapter,
   onExportChapter,
@@ -331,6 +335,30 @@ export default function TaskEditor({
   /** 从分话视图进入选择：停留在分话视图并开启选择模式 */
   const startSelect = () => {
     enterSelect();
+  };
+
+  /**
+   * 查看器应用裁剪：按所选范围解析目标页面（仅当前页 / 本话 / 已选页 / 全部），
+   * 交给上层写入每个页面的 crop（不改磁盘文件、不触碰话归属）。
+   */
+  const handleCrop = (index: number, crop: CropRect | null, scope: CropScope) => {
+    const page = task.pages[index];
+    if (!page) return;
+    let targets: string[];
+    if (scope === "all") {
+      targets = task.pages.map((p) => p.path);
+    } else if (scope === "chapter") {
+      const chapter = task.chapters.find((c) => c.paths.includes(page.path));
+      targets = chapter
+        ? task.pages.filter((p) => chapter.paths.includes(p.path)).map((p) => p.path)
+        : [page.path];
+    } else if (scope === "selected") {
+      targets = task.pages.filter((p) => selected.has(p.path)).map((p) => p.path);
+      if (targets.length === 0) targets = [page.path];
+    } else {
+      targets = [page.path];
+    }
+    onCropPages(targets, crop);
   };
 
   const handleViewChange = (next: EditorView) => {
@@ -585,6 +613,7 @@ export default function TaskEditor({
           selectMode={selectMode}
           selectedPaths={selected}
           onSelectionChange={setSelected}
+          onCrop={handleCrop}
         />
       )}
 

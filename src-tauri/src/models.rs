@@ -10,6 +10,17 @@ pub enum ReadingDirection {
     RightToLeft,
 }
 
+/// 非破坏性裁剪区域：以原图（按 EXIF 方向摆正后）宽高的 0–1 相对比例表示。
+/// 相对比例让同一裁剪框可套用到不同分辨率的页面（批量去白边）。
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CropRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 /// 一页漫画图片。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +29,9 @@ pub struct PageImage {
     pub path: String,
     /// 原始文件名（含扩展名），用于不重命名时保留。
     pub filename: String,
+    /// 非破坏性裁剪区域（不写回原图；缩略图 / 预览 / 导出时生效）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<CropRect>,
 }
 
 /// 一本漫画 = 一个打包任务。

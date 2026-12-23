@@ -2,9 +2,19 @@
 
 export type ReadingDirection = "LeftToRight" | "RightToLeft";
 
+/** 非破坏性裁剪区域：以摆正后原图宽高的 0–1 相对比例表示（不写回原图）。 */
+export interface CropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface PageImage {
   path: string;
   filename: string;
+  /** 非破坏性裁剪区域；缩略图、预览与导出 CBZ 时生效，撤销可恢复。 */
+  crop?: CropRect;
   /** 前端记录：收集时的原始序号，用于「原始顺序」排序（不参与后端持久化）。 */
   origIndex?: number;
 }

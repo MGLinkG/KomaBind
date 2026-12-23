@@ -76,6 +76,7 @@ fn page_from_path(path: &Path) -> PageImage {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default(),
+        crop: None,
     }
 }
 
@@ -359,14 +360,17 @@ mod tests {
             PageImage {
                 path: "10".into(),
                 filename: "10.jpg".into(),
+                crop: None,
             },
             PageImage {
                 path: "2".into(),
                 filename: "2.jpg".into(),
+                crop: None,
             },
             PageImage {
                 path: "1".into(),
                 filename: "1.jpg".into(),
+                crop: None,
             },
         ];
         natural_sort(&mut pages);
@@ -495,6 +499,7 @@ mod tests {
         let pages = vec![PageImage {
             path: "a.jpg".into(),
             filename: "a.jpg".into(),
+            crop: None,
         }];
 
         // 使用指定任务名并保留页面

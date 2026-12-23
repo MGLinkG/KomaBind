@@ -4,6 +4,8 @@
 //! 数十 MB 位图导致滚动卡顿。这里在后台线程把原图缩到长边 512px 的 JPEG，
 //! 写入应用自己的缓存目录（不污染漫画文件夹），前端再通过 asset 协议读取。
 
+use crate::crop;
+use crate::models::CropRect;
 use serde::Serialize;
 use std::fs;
 use std::io::{BufWriter, Write};
@@ -21,7 +23,7 @@ pub const CACHE_LIMIT_BYTES: u64 = 300 * 1024 * 1024;
 /// 缓存子目录名（位于系统应用缓存目录下）。
 const CACHE_SUBDIR: &str = "thumbs";
 /// 规格标记：调整尺寸或质量时改这里，旧缓存自动失效。
-const SPEC_TAG: &str = "v1:512:q80";
+const SPEC_TAG: &str = "v2:512:q80:oriented";
 /// 每生成多少张触发一次淘汰检查（避免每张都扫描目录）。
 const EVICT_EVERY: u64 = 48;
 
@@ -57,16 +59,26 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// 缓存键：路径 + 文件大小 + 修改时间 + 缩略图规格。
-/// 源文件改名 / 内容变化 / 规格调整都会得到新键，旧缓存靠淘汰清理。
-pub fn cache_key(path: &Path, len: u64, mtime_nanos: u128) -> String {
-    let mut buf = Vec::with_capacity(64 + path.as_os_str().len());
+/// 缓存键：路径 + 文件大小 + 修改时间 + 缩略图规格 + 非破坏性裁剪区域。
+/// 源文件改名 / 内容变化 / 规格调整 / 裁剪调整都会得到新键，旧缓存靠淘汰清理。
+pub fn cache_key(path: &Path, len: u64, mtime_nanos: u128, crop: Option<&CropRect>) -> String {
+    let mut buf = Vec::with_capacity(96 + path.as_os_str().len());
     buf.extend_from_slice(SPEC_TAG.as_bytes());
     buf.push(0);
     buf.extend_from_slice(path.to_string_lossy().as_bytes());
     buf.push(0);
     buf.extend_from_slice(&len.to_le_bytes());
     buf.extend_from_slice(&mtime_nanos.to_le_bytes());
+    if let Some(c) = crop {
+        buf.push(1);
+        for v in [c.x, c.y, c.width, c.height] {
+            // 归一化到微米级取整后参与哈希，避免浮点尾数差异造成缓存键漂移
+            let q = (v.clamp(0.0, 1.0) * 1_000_000.0).round() as u64;
+            buf.extend_from_slice(&q.to_le_bytes());
+        }
+    } else {
+        buf.push(0);
+    }
     format!("{:016x}", fnv1a64(&buf))
 }
 
@@ -78,9 +90,13 @@ fn mtime_nanos(meta: &fs::Metadata) -> u128 {
         .unwrap_or(0)
 }
 
-fn thumbnail_file_for(cache_dir: &Path, source: &Path) -> Result<PathBuf, String> {
+fn thumbnail_file_for(
+    cache_dir: &Path,
+    source: &Path,
+    crop: Option<&CropRect>,
+) -> Result<PathBuf, String> {
     let meta = fs::metadata(source).map_err(|e| format!("读取图片信息失败：{e}"))?;
-    let key = cache_key(source, meta.len(), mtime_nanos(&meta));
+    let key = cache_key(source, meta.len(), mtime_nanos(&meta), crop);
     Ok(cache_dir.join(format!("{key}.jpg")))
 }
 
@@ -91,16 +107,11 @@ fn touch(path: &Path) {
     }
 }
 
-/// 把原图缩到长边 512px 并以 JPEG（质量 80）写入 `out`；临时文件 + 原子改名，避免读到半截文件。
-fn generate_thumbnail(source: &Path, out: &Path) -> Result<(), String> {
-    let img = image::open(source).map_err(|e| format!("解码图片失败：{e}"))?;
-    // thumbnail：等比缩到不超出 512×512 的最大尺寸（注意它会把小图放大，这里先判断）
-    let resized = if img.width().max(img.height()) > THUMB_MAX_EDGE {
-        img.thumbnail(THUMB_MAX_EDGE, THUMB_MAX_EDGE)
-    } else {
-        img
-    };
-    let rgb = resized.to_rgb8();
+/// 把原图（按 EXIF 摆正、可选裁剪）缩到长边 512px 并以 JPEG（质量 80）写入 `out`；
+/// 临时文件 + 原子改名，避免读到半截文件。
+fn generate_thumbnail(source: &Path, out: &Path, crop: Option<&CropRect>) -> Result<(), String> {
+    let shrink = crop::oriented_cropped_for_thumb(source, crop, THUMB_MAX_EDGE)?;
+    let rgb = shrink.to_rgb8();
 
     if let Some(parent) = out.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建缓存目录失败：{e}"))?;
@@ -146,13 +157,17 @@ fn generate_thumbnail(source: &Path, out: &Path) -> Result<(), String> {
 
 /// 确保缩略图存在：命中缓存直接返回（并刷新 LRU 时间），否则生成。
 /// 返回 `(缩略图路径, 是否本次新生成)`。
-pub fn ensure_thumbnail_in(cache_dir: &Path, source: &Path) -> Result<(PathBuf, bool), String> {
-    let out = thumbnail_file_for(cache_dir, source)?;
+pub fn ensure_thumbnail_in(
+    cache_dir: &Path,
+    source: &Path,
+    crop: Option<&CropRect>,
+) -> Result<(PathBuf, bool), String> {
+    let out = thumbnail_file_for(cache_dir, source, crop)?;
     if out.is_file() {
         touch(&out);
         return Ok((out, false));
     }
-    generate_thumbnail(source, &out)?;
+    generate_thumbnail(source, &out, crop)?;
     Ok((out, true))
 }
 
@@ -265,11 +280,29 @@ mod tests {
     #[test]
     fn cache_key_changes_with_path_len_mtime_and_spec() {
         let p = Path::new("/a/001.jpg");
-        let base = cache_key(p, 100, 123);
-        assert_eq!(base, cache_key(p, 100, 123));
-        assert_ne!(base, cache_key(Path::new("/a/002.jpg"), 100, 123));
-        assert_ne!(base, cache_key(p, 101, 123));
-        assert_ne!(base, cache_key(p, 100, 124));
+        let base = cache_key(p, 100, 123, None);
+        assert_eq!(base, cache_key(p, 100, 123, None));
+        assert_ne!(base, cache_key(Path::new("/a/002.jpg"), 100, 123, None));
+        assert_ne!(base, cache_key(p, 101, 123, None));
+        assert_ne!(base, cache_key(p, 100, 124, None));
+        // 裁剪区域变化得到不同缓存键
+        let c1 = CropRect {
+            x: 0.1,
+            y: 0.1,
+            width: 0.8,
+            height: 0.8,
+        };
+        let c2 = CropRect {
+            x: 0.2,
+            y: 0.1,
+            width: 0.8,
+            height: 0.8,
+        };
+        assert_ne!(base, cache_key(p, 100, 123, Some(&c1)));
+        assert_ne!(
+            cache_key(p, 100, 123, Some(&c1)),
+            cache_key(p, 100, 123, Some(&c2))
+        );
     }
 
     #[test]
@@ -280,14 +313,14 @@ mod tests {
         img.save(&src).unwrap();
 
         let cache = dir.join("cache");
-        let (out, generated) = ensure_thumbnail_in(&cache, &src).unwrap();
+        let (out, generated) = ensure_thumbnail_in(&cache, &src, None).unwrap();
         assert!(generated);
         assert!(out.is_file());
         let thumb = image::open(&out).unwrap();
         assert_eq!((thumb.width(), thumb.height()), (512, 256));
 
         // 再次请求命中缓存，不重新生成
-        let (out2, generated2) = ensure_thumbnail_in(&cache, &src).unwrap();
+        let (out2, generated2) = ensure_thumbnail_in(&cache, &src, None).unwrap();
         assert!(!generated2);
         assert_eq!(out, out2);
 
@@ -302,16 +335,39 @@ mod tests {
             .save(&src)
             .unwrap();
         let cache = dir.join("cache");
-        let (out, _) = ensure_thumbnail_in(&cache, &src).unwrap();
+        let (out, _) = ensure_thumbnail_in(&cache, &src, None).unwrap();
         let thumb = image::open(&out).unwrap();
         assert_eq!((thumb.width(), thumb.height()), (100, 60));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
+    fn cropped_thumbnail_uses_crop_size() {
+        let dir = temp_dir("crop");
+        let src = dir.join("page.png");
+        image::RgbImage::from_pixel(200, 100, image::Rgb([120, 80, 200]))
+            .save(&src)
+            .unwrap();
+        let cache = dir.join("cache");
+        let rect = CropRect {
+            x: 0.25,
+            y: 0.25,
+            width: 0.5,
+            height: 0.5,
+        };
+        let (out, _) = ensure_thumbnail_in(&cache, &src, Some(&rect)).unwrap();
+        let thumb = image::open(&out).unwrap();
+        assert_eq!((thumb.width(), thumb.height()), (100, 50));
+        // 裁剪与未裁剪各自独立缓存
+        let (plain, _) = ensure_thumbnail_in(&cache, &src, None).unwrap();
+        assert_ne!(out, plain);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn missing_source_returns_error() {
         let dir = temp_dir("missing");
-        let err = ensure_thumbnail_in(&dir.join("cache"), &dir.join("nope.jpg"));
+        let err = ensure_thumbnail_in(&dir.join("cache"), &dir.join("nope.jpg"), None);
         assert!(err.is_err());
         let _ = fs::remove_dir_all(&dir);
     }

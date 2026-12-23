@@ -15,6 +15,7 @@
 - **导入**：扫描文件夹（一级子目录 = 一本）、选多图创建，或直接拖入窗口。
 - **编辑**：自然排序、拖拽 / 箭头调序、行内重命名、增删页可撤销、双击大图预览。
 - **分话**：在分话视图或列表/网格勾选页面建「话」，一话一 CBZ；可拖动单页或已选多页在话与未分组间移动（移空的话自动移除，可撤销）。
+- **裁剪**：全屏查看器内拖动裁剪框（自由或 1:1 / 3:4 / 4:3 / 2:3），可把同一比例区域应用到本话 / 已选 / 全部页面；非破坏性（不改原图），支持撤销，导出时按原格式重编码；GIF 暂不支持。
 - **输出**：补零重命名、`ComicInfo.xml`、阅读方向、STORE 流式写 ZIP（不二次压缩）。
 - **体验**：缩略图缓存与预热、浅 / 深 / 纯黑主题、单实例唤醒、全中文安装界面、应用内验签更新。
 
@@ -60,6 +61,6 @@ scripts/      # DMG、latest.json 与签名相关脚本
 
 ## 安全与合规
 
-[MIT](./LICENSE) 开源，无第三方素材；纯本地处理，路径白名单校验且仅输出 `.cbz`，更新包公钥验签；未做 Windows 代码签名与 Apple 公证。详见 [SECURITY.md](./SECURITY.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+[MIT](./LICENSE) 开源，无第三方素材；安装包随附 `LICENSE` 与 [第三方许可证清单](./THIRD-PARTY-LICENSES.md)（依赖升级后运行 `npm run licenses` 刷新）；纯本地处理，路径白名单校验且仅输出 `.cbz`，更新包公钥验签；未做 Windows 代码签名与 Apple 公证。详见 [SECURITY.md](./SECURITY.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)。
 
 [MIT](./LICENSE) © KomaBind contributors

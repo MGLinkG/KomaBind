@@ -174,6 +174,7 @@ mod tests {
         let page = |name: &str| PageImage {
             path: name.to_string(),
             filename: name.to_string(),
+            crop: None,
         };
         assert!(ensure_pages_authorized(&[page(&allowed.to_string_lossy())]).is_ok());
 

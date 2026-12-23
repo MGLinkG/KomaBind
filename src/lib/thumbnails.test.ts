@@ -140,6 +140,39 @@ describe("缩略图加载调度", () => {
   });
 });
 
+describe("裁剪缩略图缓存身份", () => {
+  beforeEach(() => {
+    cancelPrewarm();
+    invalidateThumbnails();
+    hoisted.pending.length = 0;
+    mockGet.mockClear();
+  });
+
+  it("同一路径的不同裁剪区域分别请求、分别记忆", async () => {
+    const cropA = { x: 0, y: 0, width: 0.5, height: 0.5 };
+    const cropB = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+    const a = requestThumbnail("/comic/p.jpg", cropA);
+    const b = requestThumbnail("/comic/p.jpg", cropB);
+    const plain = requestThumbnail("/comic/p.jpg");
+    expect(mockGet).toHaveBeenCalledTimes(3);
+    expect(hoisted.pending).toHaveLength(3);
+
+    hoisted.pending[0].resolve("/cache/crop-a.jpg");
+    hoisted.pending[1].resolve("/cache/crop-b.jpg");
+    hoisted.pending[2].resolve("/cache/plain.jpg");
+    await Promise.all([a.promise, b.promise, plain.promise]);
+
+    expect(peekThumbnail("/comic/p.jpg", cropA)).toBe("asset:///cache/crop-a.jpg");
+    expect(peekThumbnail("/comic/p.jpg", cropB)).toBe("asset:///cache/crop-b.jpg");
+    expect(peekThumbnail("/comic/p.jpg")).toBe("asset:///cache/plain.jpg");
+    // 相同裁剪再次请求直接命中
+    await expect(requestThumbnail("/comic/p.jpg", cropA).promise).resolves.toBe(
+      "asset:///cache/crop-a.jpg",
+    );
+    expect(mockGet).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("缩略图全量预热", () => {
   beforeEach(() => {
     cancelPrewarm();

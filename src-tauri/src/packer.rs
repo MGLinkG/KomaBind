@@ -1,4 +1,5 @@
 use crate::comicinfo::build_comicinfo;
+use crate::crop;
 use crate::models::{ComicTask, PackOptions, PackResult};
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -149,9 +150,17 @@ fn write_archive(task: &ComicTask, options: PackOptions, file: File) -> Result<(
         let name = zip_page_name(i, &page.filename, options.pad_zeroes, &mut used);
         zip.start_file(&name, file_options)
             .map_err(|e| format!("写入 {name} 失败：{e}"))?;
-        let mut src =
-            File::open(&page.path).map_err(|e| format!("打开图片失败 {}：{e}", page.path))?;
-        std::io::copy(&mut src, &mut zip).map_err(|e| format!("复制图片失败：{e}"))?;
+        if let Some(crop) = page.crop.as_ref() {
+            // 非破坏性裁剪页：读取原图 → 摆正 → 裁剪 → 按原格式重新编码后写入
+            let bytes = crop::encode_cropped_page(Path::new(&page.path), crop)
+                .map_err(|e| format!("裁剪 {name} 失败：{e}"))?;
+            zip.write_all(&bytes)
+                .map_err(|e| format!("写入 {name} 失败：{e}"))?;
+        } else {
+            let mut src =
+                File::open(&page.path).map_err(|e| format!("打开图片失败 {}：{e}", page.path))?;
+            std::io::copy(&mut src, &mut zip).map_err(|e| format!("复制图片失败：{e}"))?;
+        }
     }
 
     if options.write_comicinfo {
@@ -295,6 +304,7 @@ mod tests {
             pages.push(PageImage {
                 path: p.to_string_lossy().to_string(),
                 filename: name.to_string(),
+                crop: None,
             });
         }
         let task = ComicTask {
@@ -355,10 +365,12 @@ mod tests {
                 PageImage {
                     path: good.to_string_lossy().to_string(),
                     filename: "ok.jpg".into(),
+                    crop: None,
                 },
                 PageImage {
                     path: dir.join("missing.jpg").to_string_lossy().to_string(),
                     filename: "missing.jpg".into(),
+                    crop: None,
                 },
             ],
             source_dir: None,
@@ -380,6 +392,59 @@ mod tests {
     }
 
     #[test]
+    fn pack_applies_non_destructive_crop_without_touching_source() {
+        use crate::models::CropRect;
+        let dir = tmpdir("crop-pack");
+        let src = dir.join("1.png");
+        let original = image::RgbImage::from_pixel(200, 100, image::Rgb([200, 30, 40]));
+        original.save(&src).unwrap();
+        let before = fs::read(&src).unwrap();
+        let page = PageImage {
+            path: src.to_string_lossy().to_string(),
+            filename: "1.png".into(),
+            crop: Some(CropRect {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+            }),
+        };
+        let task = ComicTask {
+            id: "t".into(),
+            title: "裁剪测试".into(),
+            author: String::new(),
+            series: String::new(),
+            volume: String::new(),
+            reading_direction: ReadingDirection::LeftToRight,
+            pages: vec![page],
+            source_dir: None,
+        };
+        let out = dir.join("crop.cbz");
+        pack_task(
+            &task,
+            PackOptions {
+                pad_zeroes: true,
+                write_comicinfo: false,
+            },
+            &out,
+        )
+        .unwrap();
+
+        // 原图字节完全未改动
+        assert_eq!(fs::read(&src).unwrap(), before);
+
+        let f = File::open(&out).unwrap();
+        let mut zip = zip::ZipArchive::new(f).unwrap();
+        let mut entry = zip.by_name("001.png").unwrap();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (100, 50));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn pack_batch_dedups_same_title() {
         let dir = tmpdir("batch");
         let img = dir.join("1.jpg");
@@ -387,6 +452,7 @@ mod tests {
         let page = PageImage {
             path: img.to_string_lossy().to_string(),
             filename: "1.jpg".into(),
+            crop: None,
         };
         let make_task = |id: &str| ComicTask {
             id: id.into(),

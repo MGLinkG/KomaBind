@@ -31,7 +31,8 @@ import { PencilIcon, TrashIcon } from "./Icons";
 import { splitFilename } from "@/lib/filename";
 import { isFullRender } from "@/lib/renderLimit";
 import { prioritizeThumbnail, useThumbnailSrc } from "@/lib/thumbnails";
-import type { PageImage } from "@/types";
+import { cropKey, type CropScope } from "@/lib/crop";
+import type { CropRect, PageImage } from "@/types";
 
 export type PageViewMode = "list" | "grid";
 
@@ -63,6 +64,8 @@ interface PageListProps {
   selectedPaths?: Set<string>;
   /** 选择变化回调（传入新的集合） */
   onSelectionChange?: (next: Set<string>) => void;
+  /** 应用非破坏性裁剪（查看器内裁剪后回调；null 表示恢复原图） */
+  onCrop?: (index: number, crop: CropRect | null, scope: CropScope) => void;
 }
 
 // 尺寸基准（1× 时与原始设计一致），所有缩放尺寸由倍率派生
@@ -171,14 +174,15 @@ const Thumb = memo(function Thumb({
   page: PageImage;
   className: string;
 }) {
-  const src = useThumbnailSrc(page.path);
+  const thumbKeyStr = cropKey(page.crop);
+  const src = useThumbnailSrc(page.path, page.crop);
   const [broken, setBroken] = useState(false);
   const rootRef = useRef<HTMLElement | null>(null);
 
-  // 页面被重命名（path 变化）时重置失败状态，重新尝试新路径的缩略图
+  // 页面被重命名（path 变化）或裁剪变化时重置失败状态，重新尝试对应缩略图
   useEffect(() => {
     setBroken(false);
-  }, [page.path]);
+  }, [page.path, thumbKeyStr]);
 
   // 占位期间若进入视口（含滚动过去），把该页排到预热队列最前
   useEffect(() => {
@@ -189,7 +193,7 @@ const Thumb = memo(function Thumb({
       (entries) => {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
-          prioritizeThumbnail(page.path);
+          prioritizeThumbnail(page.path, page.crop);
           io.disconnect();
         }
       },
@@ -197,7 +201,7 @@ const Thumb = memo(function Thumb({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [src, broken, page.path]);
+  }, [src, broken, page.path, thumbKeyStr]);
 
   if (broken) {
     return (
@@ -542,6 +546,7 @@ export default function PageList({
   selectMode = false,
   selectedPaths,
   onSelectionChange,
+  onCrop,
 }: PageListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(4);
@@ -876,6 +881,9 @@ export default function PageList({
           onIndexChange={setPreviewIndex}
           onClose={() => setPreviewIndex(null)}
           onRemove={handleViewerRemove}
+          onCrop={onCrop}
+          chapterName={chapterBadges?.get(pages[viewerIndex].path)?.name}
+          selectedCount={selectedPaths?.size ?? 0}
         />
       )}
     </>

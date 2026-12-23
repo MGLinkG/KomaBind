@@ -57,6 +57,7 @@ import {
 } from "@/lib/filename";
 import { usePersistentState } from "@/lib/storage";
 import { cancelPrewarm, prewarmThumbnails } from "@/lib/thumbnails";
+import { applyCropToPages } from "@/lib/crop";
 import {
   DEFAULT_RENDER_LIMIT,
   RENDER_LIMIT_KEY,
@@ -64,7 +65,7 @@ import {
 } from "@/lib/renderLimit";
 import { GITHUB_REPO, GITHUB_RELEASES } from "@/lib/updates";
 import { useAppUpdater } from "@/lib/updater";
-import type { Chapter, ComicTask, PackOptions, PageImage } from "@/types";
+import type { Chapter, ComicTask, PackOptions, PageImage, CropRect } from "@/types";
 
 interface Toast {
   id: string;
@@ -179,7 +180,7 @@ export default function App() {
       cancelPrewarm();
       return;
     }
-    prewarmThumbnails(activePages.map((p) => p.path));
+    prewarmThumbnails(activePages.map((p) => ({ path: p.path, crop: p.crop })));
     return () => cancelPrewarm();
   }, [activeTaskId, activePages]);
 
@@ -599,6 +600,58 @@ export default function App() {
       });
     },
     [activeTask, updateActive, pushToast],
+  );
+
+  /**
+   * 应用非破坏性裁剪到当前任务中的指定页面：只更新内存中的 PageImage.crop，不写磁盘原图；
+   * 生效于缩略图、全屏预览与导出 CBZ。自动跳过 GIF，提示条提供一次撤销恢复全部页面。
+   */
+  const handleCropPages = useCallback(
+    (paths: string[], crop: CropRect | null) => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const beforePages = task.pages;
+      const target = new Set(paths);
+      const { pages: nextPages, applied, skipped } = applyCropToPages(
+        task.pages,
+        target,
+        crop,
+      );
+      if (applied === 0) {
+        pushToast(
+          "err",
+          skipped > 0 ? "GIF 动图暂不支持裁剪，未做改动" : "裁剪区域没有变化",
+        );
+        return;
+      }
+      const nextPagesRef = nextPages;
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, pages: nextPagesRef } : t)),
+      );
+
+      const first = task.pages.find((p) => target.has(p.path)) ?? task.pages[0];
+      const single = applied === 1;
+      const base = crop
+        ? single
+          ? `已裁剪「${first?.filename ?? "图片"}」`
+          : `已按相同区域裁剪 ${applied} 页`
+        : single
+          ? `已恢复原图「${first?.filename ?? "图片"}」`
+          : `已恢复 ${applied} 页为未裁剪`;
+      const msg = skipped > 0 ? `${base}，跳过 ${skipped} 个 GIF` : base;
+
+      pushToast("ok", msg, {
+        label: "撤销",
+        onClick: () => {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id && t.pages === nextPagesRef ? { ...t, pages: beforePages } : t,
+            ),
+          );
+        },
+      });
+    },
+    [activeTask, pushToast],
   );
 
   /** 向当前任务追加图片（可多选），按路径去重后追加到页序末尾。 */
@@ -1048,6 +1101,7 @@ export default function App() {
               onOptionsChange={updateOptions}
               onCreateChapter={handleCreateChapter}
               onMoveChapterPages={handleMoveChapterPages}
+              onCropPages={handleCropPages}
               onRenameChapter={handleRenameChapter}
               onRemoveChapter={handleRemoveChapter}
               onExportChapter={handleExportChapter}

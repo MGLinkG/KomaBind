@@ -92,7 +92,7 @@ function ChapterThumb({
   onSelect,
   shouldIgnoreClick,
 }: ChapterThumbProps) {
-  const src = useThumbnailSrc(page.path);
+  const src = useThumbnailSrc(page.path, page.crop);
   const [broken, setBroken] = useState(false);
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: page.path,
@@ -429,7 +429,7 @@ function UnassignedGroup({
 
 /** 单页拖拽预览：跟随指针的缩略图与页码。 */
 function SingleDragPreview({ page, label }: { page: PageImage; label: string }) {
-  const src = useThumbnailSrc(page.path);
+  const src = useThumbnailSrc(page.path, page.crop);
   const [broken, setBroken] = useState(false);
 
   return (

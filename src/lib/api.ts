@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ComicTask, PackOptions, PackResult, PageImage } from "@/types";
+import type { ComicTask, CropRect, PackOptions, PackResult, PageImage } from "@/types";
 
 // ---------- Rust commands ----------
 
@@ -62,9 +62,9 @@ export function packBatch(
   return invoke<PackResult[]>("pack_batch", { tasks, options, outputDir });
 }
 
-/** 获取（必要时由后端生成）列表/网格缩略图，返回缓存文件路径。 */
-export function getThumbnail(path: string): Promise<string> {
-  return invoke<string>("get_thumbnail", { path });
+/** 获取（必要时由后端生成）列表/网格缩略图，返回缓存文件路径；传入 crop 时返回裁剪后的缩略图。 */
+export function getThumbnail(path: string, crop?: CropRect | null): Promise<string> {
+  return invoke<string>("get_thumbnail", { path, crop: crop ?? null });
 }
 
 export interface ThumbCacheStats {
