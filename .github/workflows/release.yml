@@ -168,11 +168,38 @@ jobs:
             | xargs -r sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # 发布说明来源优先级：
+      # 1) 仓库内 .github/release-notes/<tag>.md（发布前随代码一起提交）；
+      # 2) 带注释标签的说明文字（至少两行非空内容才视为有效说明）；
+      # 3) 都未提供时交给 GitHub 按提交历史自动生成变更列表。
+      - name: Resolve release notes
+        id: notes
+        run: |
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          if [[ -f ".github/release-notes/${RELEASE_TAG}.md" ]]; then
+            cp ".github/release-notes/${RELEASE_TAG}.md" "$notes_file"
+          else
+            git fetch --tags --force origin >/dev/null 2>&1 || true
+            git tag -l "$RELEASE_TAG" --format='%(contents)' > "$notes_file" || true
+          fi
+          lines=$(grep -cve '^[[:space:]]*$' "$notes_file" || true)
+          if [[ "$lines" -ge 2 ]]; then
+            echo "body_path=$notes_file" >> "$GITHUB_OUTPUT"
+            echo "generate=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "body_path=" >> "$GITHUB_OUTPUT"
+            echo "generate=true" >> "$GITHUB_OUTPUT"
+            echo "未找到自定义发布说明，将由 GitHub 自动生成变更列表"
+          fi
+
+      # body_path 非空时使用自定义说明；为空时由 generate_release_notes 生成。
       - name: Attach installers to GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: KomaBind ${{ env.RELEASE_TAG }}
+          body_path: ${{ steps.notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.notes.outputs.generate }}
           draft: false
           prerelease: false
           files: assets/*
