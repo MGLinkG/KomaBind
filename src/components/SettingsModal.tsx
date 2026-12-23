@@ -12,9 +12,18 @@ import {
   isWindowsPlatform,
   type UpdateState,
 } from "@/lib/updater";
-import { useLanguage, useT, type LanguagePref, type TKey } from "@/i18n";
+import {
+  dateLocale,
+  OTHER_LANGUAGES,
+  useLanguage,
+  useT,
+  type LanguagePref,
+  type TKey,
+} from "@/i18n";
 import {
   CacheIcon,
+  CheckIcon,
+  ChevronDownIcon,
   GearIcon,
   InfoIcon,
   LayersIcon,
@@ -145,6 +154,7 @@ export default function SettingsModal({
     setPref: setLangPref,
   } = useLanguage();
   const [page, setPage] = useState<SettingsPage>(initialPage);
+  const [langOpen, setLangOpen] = useState(false);
   const [version, setVersion] = useState("0.1.4");
   const [confirmRelaunch, setConfirmRelaunch] = useState(false);
   const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
@@ -153,22 +163,43 @@ export default function SettingsModal({
     null,
   );
   const closeRef = useRef<HTMLButtonElement>(null);
-  // 用 ref 持有 onClose，避免父组件重渲染导致的 effect 重跑把页面重置回「外观」
+  const langBoxRef = useRef<HTMLDivElement>(null);
+  // 用 ref 持有 onClose / 下拉开关状态，避免 effect 因回调或状态变化重跑把页面重置回「外观」
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const langOpenRef = useRef(langOpen);
+  langOpenRef.current = langOpen;
 
-  // 每次打开定位到指定分类页；Esc 关闭；聚焦关闭按钮
+  // 每次打开定位到指定分类页；Esc 先收起语言下拉再关闭弹窗；聚焦关闭按钮
   useEffect(() => {
     if (!open) return;
     setPage(initialPage);
     setConfirmRelaunch(false);
+    setLangOpen(false);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
+      if (e.key !== "Escape") return;
+      if (langOpenRef.current) {
+        setLangOpen(false);
+        return;
+      }
+      onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     closeRef.current?.focus();
     return () => window.removeEventListener("keydown", onKey);
   }, [open, initialPage]);
+
+  // 点击语言下拉外部时收起
+  useEffect(() => {
+    if (!langOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (langBoxRef.current && !langBoxRef.current.contains(e.target as Node)) {
+        setLangOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [langOpen]);
 
   // 从 Tauri 读取应用版本，非 Tauri 环境回退默认值
   useEffect(() => {
@@ -226,7 +257,8 @@ export default function SettingsModal({
     (ACCENTS.find((a) => a.id === appearance.accent) ?? ACCENTS[0]).label as TKey,
   );
   const isDark = appearance.resolved === "dark";
-  const locale = language === "en" ? "en-US" : "zh-CN";
+  const locale = dateLocale(language);
+  const currentOther = OTHER_LANGUAGES.find((o) => o.value === langPref);
 
   return (
     <div
@@ -253,7 +285,10 @@ export default function SettingsModal({
               <button
                 key={id}
                 className={`settings-nav-item ${page === id ? "active" : ""}`}
-                onClick={() => setPage(id)}
+                onClick={() => {
+                  setPage(id);
+                  setLangOpen(false);
+                }}
                 aria-current={page === id ? "page" : undefined}
               >
                 <Icon size={15} />
@@ -287,7 +322,7 @@ export default function SettingsModal({
                   <div className="pref-section-title">{t("语言")}</div>
                   <div className="pref-section-desc">
                     {t(
-                      "界面显示语言；「跟随系统」会按操作系统语言自动选择（中文系统显示中文，其他显示英文），切换立即生效。",
+                      "界面显示语言；「跟随系统」按操作系统语言自动选择，支持简体中文、繁體中文、English、日本語、한국어、Français、Deutsch、Español，切换立即生效。",
                     )}
                   </div>
                   <div className="seg pref-seg" role="group" aria-label={t("语言")}>
@@ -301,6 +336,50 @@ export default function SettingsModal({
                         {t(o.label)}
                       </button>
                     ))}
+                    {/* 第四个选项：下拉选择其他语言 */}
+                    <div className="lang-more" ref={langBoxRef}>
+                      <button
+                        type="button"
+                        className={`lang-more-btn ${currentOther ? "active" : ""}`}
+                        onClick={() => setLangOpen((v) => !v)}
+                        aria-haspopup="listbox"
+                        aria-expanded={langOpen}
+                        aria-label={t("选择其他语言")}
+                        title={t("选择其他语言")}
+                      >
+                        <span>{currentOther ? currentOther.label : t("其他语言")}</span>
+                        <ChevronDownIcon size={12} />
+                      </button>
+                      {langOpen && (
+                        <div
+                          className="sort-pop lang-pop"
+                          role="listbox"
+                          aria-label={t("其他语言")}
+                        >
+                          {OTHER_LANGUAGES.map((o) => {
+                            const active = langPref === o.value;
+                            return (
+                              <button
+                                key={o.value}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                className={`sort-item ${active ? "active" : ""}`}
+                                onClick={() => {
+                                  setLangOpen(false);
+                                  setLangPref(o.value);
+                                }}
+                              >
+                                <span className="sort-item-main">
+                                  <span className="sort-item-label">{o.label}</span>
+                                </span>
+                                {active && <CheckIcon size={13} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </section>
 

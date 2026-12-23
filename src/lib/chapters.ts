@@ -55,20 +55,25 @@ export function parseChapterNumber(raw: string): number | null {
   return null;
 }
 
-/** 从话名「第 X 话」或「Chapter N」中解析序号；不符合格式返回 null。 */
+/** 从话名「第 X 话/話」「제 X 화」「Chapter/Chapitre/Kapitel/Capítulo N」中解析序号；不符合格式返回 null。 */
 export function chapterNumberFromName(name: string): number | null {
   const s = name.trim();
-  const m = s.match(/^第\s*(.+?)\s*话$/);
-  if (m) return parseChapterNumber(m[1]);
-  const en = s.match(/^chapter\s+(\d{1,4})$/i);
-  if (en) {
-    const n = Number(en[1]);
+  const zhLike = s.match(/^第\s*(.+?)\s*[话話]$/);
+  if (zhLike) return parseChapterNumber(zhLike[1]);
+  const ko = s.match(/^제\s*(\d{1,4})\s*화$/);
+  if (ko) {
+    const n = Number(ko[1]);
+    return n > 0 ? n : null;
+  }
+  const latin = s.match(/^(?:chapter|chapitre|kapitel|cap[ií]tulo)\s+(\d{1,4})$/i);
+  if (latin) {
+    const n = Number(latin[1]);
     return n > 0 ? n : null;
   }
   return null;
 }
 
-/** 默认话名：取已有话最大序号 + 1；中文为「第一话…」，英文界面为「Chapter N」。 */
+/** 默认话名：取已有话最大序号 + 1；中文为「第一话…」，其他语言取对应词典的「第 {{n}} 话」等模板。 */
 export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
   let max = 0;
   for (const c of chapters) {
@@ -76,7 +81,10 @@ export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
     if (n !== null && n > max) max = n;
   }
   const next = Math.max(max, chapters.length) + 1;
-  return getLanguage() === "en" ? `Chapter ${next}` : `第${toChineseNumber(next)}话`;
+  const lang = getLanguage();
+  if (lang === "zh") return `第${toChineseNumber(next)}话`;
+  if (lang === "zh-hant") return `第${toChineseNumber(next)}話`;
+  return tr("第 {{n}} 话", { n: next });
 }
 
 /** 生成话的唯一 id。 */

@@ -4,9 +4,22 @@ import {
   localizeDefaultName,
   translateBackendError,
 } from "./backend";
-import { setLanguagePref } from "./index";
+import {
+  DICTIONARIES_BY_LANGUAGE,
+  LANGUAGES,
+  setLanguagePref,
+  translate,
+  type Language,
+} from "./index";
 
 const CJK = /[\u4e00-\u9fff]/;
+const NO_CJK_LANGS: readonly Language[] = [
+  "en",
+  "fr",
+  "de",
+  "es",
+  "ko",
+];
 // 以原文方式载入 Rust 源码（构建期由 Vite 内联，无需 Node 文件 API）
 const RUST_MODULES = import.meta.glob("../../src-tauri/src/*.rs", {
   query: "?raw",
@@ -44,7 +57,7 @@ function normalizeTemplate(s: string): string {
   return s.replace(/\{[^}]*\}/g, "{}");
 }
 
-/** 用占位符样本构造一条中文消息，返回 [模板运行结果, 渲染样例] 的基础。 */
+/** 用占位符样本构造一条中文消息。 */
 function sampleMessage(template: string): string {
   return template.replace(/\{[^}]*\}/g, "X");
 }
@@ -59,26 +72,37 @@ describe("Rust 后端中文提示覆盖", () => {
     expect(rustLiterals.length).toBeGreaterThan(40);
   });
 
-  it("每条 Rust 中文字符串都有英文映射模板", () => {
+  it("每条 Rust 中文字符串都有对应的文案键规则", () => {
     const missing = rustLiterals.filter(
       ({ literal }) => !normalizedRules.has(normalizeTemplate(literal)),
     );
     expect(
       missing,
-      "缺少英文映射（请到 src/i18n/backend.ts 补充规则）",
+      "缺少映射（请到 src/i18n/backend.ts 补充规则）",
     ).toEqual([]);
   });
 
-  it("映射规则逐条渲染为英文（不回退通用提示）", () => {
-    setLanguagePref("en");
-    for (const template of BACKEND_MESSAGE_TEMPLATES) {
-      if (!CJK.test(template)) continue;
-      const msg = sampleMessage(template);
-      const translated = translateBackendError(msg);
-      expect(translated, `未命中映射：${template}`).not.toBe(
-        "Operation failed. Please try again.",
-      );
-      expect(CJK.test(translated), `译文仍含中文：${template}`).toBe(false);
+  it("每条规则在全部语言下均渲染为对应译文（不回退通用提示）", () => {
+    const templates = BACKEND_MESSAGE_TEMPLATES.filter((t) => CJK.test(t));
+    for (const lang of LANGUAGES) {
+      setLanguagePref(lang);
+      const generic = translate("操作失败，请稍后重试。");
+      for (const template of templates) {
+        const msg = sampleMessage(template);
+        const translated = translateBackendError(msg);
+        if (lang === "zh") {
+          expect(translated, `中文应原样返回：${template}`).toBe(msg);
+          continue;
+        }
+        expect(translated, `${lang} 未命中映射：${template}`).not.toBe(generic);
+        expect(translated, `${lang} 残留占位符：${template}`).not.toContain("{{");
+        expect(translated.trim().length, `${lang} 空译文：${template}`).toBeGreaterThan(0);
+        if (NO_CJK_LANGS.includes(lang)) {
+          expect(CJK.test(translated), `${lang} 译文仍含中文：${template} → ${translated}`).toBe(
+            false,
+          );
+        }
+      }
     }
   });
 });
@@ -107,7 +131,29 @@ describe("后端错误转换", () => {
     ).toBe('Filename contains illegal characters (/ \\ : * ? " < > |)');
   });
 
-  it("未知中文提示输出通用英文并告警", () => {
+  it("其他语言界面按该语言词典替换占位符", () => {
+    for (const lang of LANGUAGES) {
+      if (lang === "zh") continue;
+      setLanguagePref(lang);
+      const dict = DICTIONARIES_BY_LANGUAGE[lang];
+      expect(
+        translateBackendError("写入 001.jpg 失败：disk full"),
+        lang,
+      ).toBe(
+        dict["写入 {{name}} 失败：{{err}}"]!
+          .replace("{{name}}", "001.jpg")
+          .replace("{{err}}", "disk full"),
+      );
+      expect(
+        translateBackendError("裁剪区域过小（至少 16×16 像素）"),
+        lang,
+      ).toBe(
+        dict["裁剪区域过小（至少 {{min}}×{{min}} 像素）"]!.split("{{min}}").join("16"),
+      );
+    }
+  });
+
+  it("未知中文提示输出当前语言的通用提示并告警", () => {
     const warns: unknown[] = [];
     const original = console.warn;
     console.warn = (...args: unknown[]) => warns.push(args);
@@ -115,7 +161,11 @@ describe("后端错误转换", () => {
       expect(translateBackendError("某个未登记的新错误")).toBe(
         "Operation failed. Please try again.",
       );
-      expect(warns.length).toBe(1);
+      setLanguagePref("ja");
+      expect(translateBackendError("某个未登记的新错误")).toBe(
+        translate("操作失败，请稍后重试。"),
+      );
+      expect(warns.length).toBe(2);
     } finally {
       console.warn = original;
     }
@@ -124,6 +174,15 @@ describe("后端错误转换", () => {
   it("默认名按语言本地化，非默认名原样保留", () => {
     expect(localizeDefaultName("未命名")).toBe("Untitled");
     expect(localizeDefaultName("根目录散图")).toBe("Loose pages");
+    expect(localizeDefaultName("海贼王")).toBe("海贼王");
+
+    setLanguagePref("ja");
+    expect(localizeDefaultName("未命名")).toBe(
+      DICTIONARIES_BY_LANGUAGE.ja["未命名"],
+    );
+    expect(localizeDefaultName("根目录散图")).toBe(
+      DICTIONARIES_BY_LANGUAGE.ja["根目录散图"],
+    );
     expect(localizeDefaultName("海贼王")).toBe("海贼王");
   });
 });

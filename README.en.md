@@ -19,7 +19,7 @@ A local desktop app (Windows / macOS) that packs loose manga images into **CBZ**
 - **Chapters**: select pages in the Chapters view or List/Grid view to create a chapter—one chapter, one CBZ. Drag single pages or a group of selected pages between chapters and Unassigned (emptied chapters are removed automatically, with undo).
 - **Cropping**: drag a crop box in the full-screen viewer (free or 1:1 / 3:4 / 4:3 / 2:3) and apply the same relative region to this chapter / selected pages / all pages. Cropping is non-destructive (original files untouched), undoable, and re-encodes on export; animated GIFs are not supported yet.
 - **Output**: zero-padded renaming, `ComicInfo.xml`, reading direction, and streaming STORE ZIP writing (no re-compression).
-- **Experience**: thumbnail cache and prewarming, light / dark / pure-black themes, Chinese / English interface (follows the system language by default; switch in Settings → Appearance → Language), single-instance activation, and in-app signature-verified updates.
+- **Experience**: thumbnail cache and prewarming, light / dark / pure-black themes, Multilingual interface: Simplified Chinese, Traditional Chinese, English, Japanese, Korean, French, German, and Spanish (follows the system language by default; switch in Settings → Appearance → Language, with more under “Other languages”), single-instance activation, and in-app signature-verified updates.
 
 Supports JPG / PNG / WebP / GIF / BMP input and `.cbz` output.
 
@@ -56,7 +56,7 @@ macOS DMG: `npm run build:dmg`. Pushing a `v*` tag triggers CI to build installe
 ## Project Structure
 
 ```
-src/          # React + TS frontend (including src/i18n for Chinese/English copy)
+src/          # React + TS frontend (src/i18n holds locale dictionaries and backend message mapping)
 src-tauri/    # Rust backend (scanner / packer / comicinfo / thumbnails / access / lib)
 scripts/      # DMG, latest.json, and signing scripts
 ```

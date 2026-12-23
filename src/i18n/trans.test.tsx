@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Trans } from "react-i18next";
-import { setLanguagePref } from "./index";
+import {
+  DICTIONARIES_BY_LANGUAGE,
+  LANGUAGES,
+  setLanguagePref,
+} from "./index";
 
 describe("Trans 富文本插值（<b> 加粗数字）", () => {
   it("中文回退键自身并正确渲染加粗与数字", () => {
@@ -103,5 +107,46 @@ describe("Trans 富文本插值（<b> 加粗数字）", () => {
         />,
       ),
     ).toBe("已分 <b>2</b> 话 · 已分话 <b>8</b> 页");
+  });
+
+  it("全部语言词典的富文本与加粗标签均可渲染", () => {
+    const key = "共 <b>{{books}}</b> 本 · <b>{{pages}}</b> 页";
+    for (const lang of LANGUAGES) {
+      setLanguagePref(lang);
+      const html = renderToStaticMarkup(
+        <Trans
+          i18nKey={key}
+          values={{ books: 2, pages: 15 }}
+          components={{ b: <b /> }}
+        />,
+      );
+      const expected =
+        lang === "zh"
+          ? "共 <b>2</b> 本 · <b>15</b> 页"
+          : DICTIONARIES_BY_LANGUAGE[lang][key]!
+              .replace("{{books}}", "2")
+              .replace("{{pages}}", "15");
+      expect(html, lang).toBe(expected);
+    }
+  });
+
+  it("法语等语言的富文本计数单复数", () => {
+    const key = "已选 <b>{{count}}</b> 页";
+    for (const lang of ["fr", "de", "es"] as const) {
+      setLanguagePref(lang);
+      const dict = DICTIONARIES_BY_LANGUAGE[lang];
+      const one = renderToStaticMarkup(
+        <Trans i18nKey={key} count={1} components={{ b: <b /> }} />,
+      );
+      expect(one, lang).toBe(
+        dict["已选 <b>{{count}}</b> 页_one"]!.replace("{{count}}", "1"),
+      );
+      const many = renderToStaticMarkup(
+        <Trans i18nKey={key} count={3} components={{ b: <b /> }} />,
+      );
+      expect(many, lang).toBe(
+        dict["已选 <b>{{count}}</b> 页_other"]!.replace("{{count}}", "3"),
+      );
+    }
   });
 });

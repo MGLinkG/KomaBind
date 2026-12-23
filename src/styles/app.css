@@ -1758,6 +1758,22 @@ select {
 .pref-seg {
   flex-shrink: 0;
 }
+/* 设置 · 语言：第四个选项「其他语言」及其下拉菜单 */
+.lang-more {
+  position: relative;
+  display: inline-flex;
+}
+.lang-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.lang-pop {
+  left: 0;
+  right: auto;
+  top: calc(100% + 8px);
+  min-width: 150px;
+}
 /* 设置 · 性能页：全量渲染上限 */
 .perf-row {
   flex-direction: column;
