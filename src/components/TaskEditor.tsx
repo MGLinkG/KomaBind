@@ -436,6 +436,12 @@ export default function TaskEditor({
     [onCreateChapter],
   );
 
+  /** 未分组快捷入口：新建 0 页空话并自动进入话名编辑。 */
+  const handleCreateEmptyChapter = useCallback(() => {
+    const id = onCreateChapter(defaultChapterName(task.chapters), [], false);
+    if (id) setPendingRenameId(id);
+  }, [onCreateChapter, task.chapters]);
+
   const hasPages = task.pages.length > 0;
   const selecting = selectMode && hasPages;
 
@@ -659,6 +665,7 @@ export default function TaskEditor({
           onRenamePage={onRenamePage}
           onCropPage={handleCrop}
           onCreateChapterFromDrag={handleCreateChapterFromDrag}
+          onCreateEmptyChapter={handleCreateEmptyChapter}
           pendingRenameId={pendingRenameId}
           onPendingRenameConsumed={clearPendingRename}
           viewerScope={chapterViewerScope}

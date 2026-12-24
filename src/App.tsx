@@ -47,7 +47,9 @@ import {
   addChapter,
   buildChapterTask,
   chapterFileStem,
+  countUsableChapters,
   defaultChapterName,
+  hasUsableChapters,
   movePagesBetweenChapters,
   newChapterId,
   planTaskExport,
@@ -1070,7 +1072,7 @@ export default function App() {
     const valid = tasks.filter((t) => t.pages.length > 0);
     if (valid.length === 0) return;
     const needsConfirm = valid.some(
-      (t) => t.chapters.length > 0 && planTaskExport(t, false).unassignedPages > 0,
+      (t) => hasUsableChapters(t.chapters) && planTaskExport(t, false).unassignedPages > 0,
     );
     if (needsConfirm) {
       setExportDialog({ kind: "batch" });
@@ -1131,10 +1133,13 @@ export default function App() {
         .map((c) => c.name);
       setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
       const saved = nextChapters.find((c) => c.id === chapter.id) ?? chapter;
-      let msg = t("已创建「{{name}}」（{{n}} 页）", {
-        name: chapterName,
-        n: saved.paths.length,
-      });
+      let msg =
+        saved.paths.length === 0
+          ? t("已新建空话「{{name}}」", { name: chapterName })
+          : t("已创建「{{name}}」（{{n}} 页）", {
+              name: chapterName,
+              n: saved.paths.length,
+            });
       if (removedNames.length > 0) {
         msg += t("，原「{{names}}」已无页面自动移除", {
           names: removedNames.join("」「"),
@@ -1232,26 +1237,30 @@ export default function App() {
       updateActive({ chapters: removeChapterFromList(activeTask.chapters, id) });
       pushToast(
         "ok",
-        t("已删除「{{name}}」，{{n}} 页已变为未分组", {
-          name: chapter.name,
-          n: chapter.paths.length,
-        }),
+        chapter.paths.length === 0
+          ? t("已删除空话「{{name}}」", { name: chapter.name })
+          : t("已删除「{{name}}」，{{n}} 页已变为未分组", {
+              name: chapter.name,
+              n: chapter.paths.length,
+            }),
         {
           label: t("撤销"),
-        onClick: () => {
-          setTasks((prev) =>
-            prev.map((t) => {
-              if (t.id !== taskId || t.chapters.some((c) => c.id === id)) return t;
-              const alive = new Set(t.pages.map((p) => p.path));
-              const paths = chapter.paths.filter((p) => alive.has(p));
-              if (paths.length === 0) return t;
-              const next = [...t.chapters];
-              next.splice(Math.min(chapterIndex, next.length), 0, { ...chapter, paths });
-              return { ...t, chapters: next };
-            }),
-          );
+          onClick: () => {
+            setTasks((prev) =>
+              prev.map((t) => {
+                if (t.id !== taskId || t.chapters.some((c) => c.id === id)) return t;
+                const alive = new Set(t.pages.map((p) => p.path));
+                const paths = chapter.paths.filter((p) => alive.has(p));
+                // 空话允许原样恢复；有页的话在页全部不存在时无法恢复
+                if (chapter.paths.length > 0 && paths.length === 0) return t;
+                const next = [...t.chapters];
+                next.splice(Math.min(chapterIndex, next.length), 0, { ...chapter, paths });
+                return { ...t, chapters: next };
+              }),
+            );
+          },
         },
-      });
+      );
     },
     [activeTask, updateActive, pushToast, t],
   );
@@ -1318,7 +1327,7 @@ export default function App() {
   /** 统一入口：当前任务按话导出；有未分组页时先弹确认，避免静默漏页。 */
   const handleRequestExportAllChapters = useCallback(() => {
     if (!activeTask) return;
-    if (activeTask.chapters.length === 0) {
+    if (!hasUsableChapters(activeTask.chapters)) {
       pushToast(
         "err",
         t("还没有可分话导出的页面，请先选择页面打包为 1 话"),
@@ -1340,10 +1349,10 @@ export default function App() {
     void exportAllChapters(activeTask, false);
   }, [activeTask, exportAllChapters, pushToast, t]);
 
-  /** 底部主按钮：未分话整本打包；已分话按话导出。 */
+  /** 底部主按钮：未分话（或仅有空话）整本打包；有可用分话按话导出。 */
   const handleFooterPrimary = useCallback(() => {
     if (!activeTask || activeTask.pages.length === 0) return;
-    if (activeTask.chapters.length === 0) {
+    if (!hasUsableChapters(activeTask.chapters)) {
       void handlePackCurrent();
       return;
     }
@@ -1352,13 +1361,13 @@ export default function App() {
 
   // 弹窗展示用的实时统计
   const currentExportPlan =
-    exportDialog?.kind === "current" && activeTask && activeTask.chapters.length > 0
+    exportDialog?.kind === "current" && activeTask && hasUsableChapters(activeTask.chapters)
       ? planTaskExport(activeTask, false)
       : null;
   const batchExportInfo = useMemo(() => {
     if (exportDialog?.kind !== "batch") return null;
     const valid = tasks.filter((t) => t.pages.length > 0);
-    const chaptered = valid.filter((t) => t.chapters.length > 0);
+    const chaptered = valid.filter((t) => hasUsableChapters(t.chapters));
     const unassigned = chaptered.reduce(
       (n, t) => n + planTaskExport(t, false).unassignedPages,
       0,
@@ -1479,7 +1488,7 @@ export default function App() {
         >
           {busy ? t("处理中…") : t("批量打包全部")}
         </button>
-        {activeTask && activeTask.chapters.length > 0 ? (
+        {activeTask && hasUsableChapters(activeTask.chapters) ? (
           <>
             <button
               className="btn btn-ghost"
@@ -1498,7 +1507,7 @@ export default function App() {
               {busy
                 ? t("处理中…")
                 : t("导出全部话（{{n}} 话）", {
-                    n: activeTask.chapters.length,
+                    n: countUsableChapters(activeTask.chapters),
                   })}
             </button>
           </>

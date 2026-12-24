@@ -3495,6 +3495,7 @@ select {
 
 /* ---------- 分话视图：按话分组的卡片列表 ---------- */
 .chapter-view {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -4338,4 +4339,150 @@ select {
 .cv-new-hint {
   font-size: 11.5px;
   color: var(--muted);
+}
+
+/* 空状态卡片投放 / 列表空白悬停新建 / 悬停确认 / 未分组快捷入口 / 右键菜单 */
+.cv-empty {
+  position: relative;
+  transition: border-color var(--dur-fast), background var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+.cv-empty.is-dragging {
+  border-color: var(--border-strong);
+}
+.cv-empty.drop-target {
+  border-color: var(--primary);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface-2));
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+.cv-empty-drop {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  border: 1px dashed var(--border-strong);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+.cv-empty-drop.over {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+.chapter-group.drop-armed {
+  border-color: var(--primary);
+  border-left-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface-2));
+  box-shadow: 0 0 0 2px var(--primary-soft), 0 0 0 5px color-mix(in srgb, var(--primary) 14%, transparent);
+  animation: cv-arm-pulse 1.4s ease-in-out infinite;
+}
+@keyframes cv-arm-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px var(--primary-soft),
+      0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 2px var(--primary-soft),
+      0 0 0 6px color-mix(in srgb, var(--primary) 16%, transparent);
+  }
+}
+.chapter-view-body.drop-new-bg {
+  outline: 1.5px dashed color-mix(in srgb, var(--primary) 45%, transparent);
+  outline-offset: -6px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--primary) 3%, transparent);
+}
+.chapter-view-body.drop-new-bg.armed {
+  outline-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+.cv-body-drop-hint {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+.cv-body-drop-hint.armed {
+  border-style: solid;
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+  box-shadow: var(--shadow-primary);
+}
+.unassigned .cg-new-btn {
+  height: 26px;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+.unassigned .cg-new-btn:hover:not(:disabled) {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.ctx-menu {
+  position: fixed;
+  z-index: 460;
+  min-width: 176px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  animation: ctx-menu-in 120ms ease-out;
+}
+@keyframes ctx-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.ctx-menu-item:hover,
+.ctx-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  outline: none;
 }

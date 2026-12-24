@@ -152,14 +152,17 @@ export function addChapter(
     ? pages.filter((p) => chapter.paths.includes(p.path)).map((p) => p.path)
     : Array.from(new Set(chapter.paths));
   const moving = new Set(normalizedPaths);
-  const cleaned = chapters
-    .filter((c) => c.id !== chapter.id)
-    .map((c) =>
-      c.paths.some((p) => moving.has(p))
-        ? { ...c, paths: c.paths.filter((p) => !moving.has(p)) }
-        : c,
-    )
-    .filter((c) => c.paths.length > 0);
+  const cleaned: Chapter[] = [];
+  for (const c of chapters) {
+    if (c.id === chapter.id) continue;
+    if (c.paths.some((p) => moving.has(p))) {
+      // 只有原本有页且被全部移走的话才移除；0 页空话不受影响
+      const kept = c.paths.filter((p) => !moving.has(p));
+      if (kept.length > 0) cleaned.push({ ...c, paths: kept });
+      continue;
+    }
+    cleaned.push(c);
+  }
   return [...cleaned, { ...chapter, name: chapter.name.trim(), paths: normalizedPaths }];
 }
 
@@ -180,9 +183,18 @@ export function removePathsFromChapters(chapters: Chapter[], paths: string[]): C
   let changed = false;
   const next: Chapter[] = [];
   for (const c of chapters) {
+    if (c.paths.length === 0) {
+      // 0 页空话不因删除其他页被连带移除
+      next.push(c);
+      continue;
+    }
     const kept = c.paths.filter((p) => !removed.has(p));
-    if (kept.length !== c.paths.length) changed = true;
-    if (kept.length > 0) next.push(kept.length === c.paths.length ? c : { ...c, paths: kept });
+    if (kept.length === c.paths.length) {
+      next.push(c);
+      continue;
+    }
+    changed = true;
+    if (kept.length > 0) next.push({ ...c, paths: kept });
   }
   return changed ? next : chapters;
 }
@@ -289,7 +301,7 @@ export function planTaskExport(
     .map((c) => buildChapterTask(task, c))
     .filter((t): t is ComicTask => t !== null);
   if (chapterTasks.length === 0) {
-    // 分话均为空（异常数据）时回退整本，避免导出空列表
+    // 分话均为 0 页空话（或异常数据）时回退整本，避免导出空列表
     return {
       whole: true,
       drafts: [task],
@@ -308,6 +320,19 @@ export function planTaskExport(
     chapterCount: chapterTasks.length,
     unassignedPages: unassigned.length,
   };
+}
+
+/**
+ * 是否存在至少一话包含页面。0 页空话不参与按话导出，
+ * 判断「整本打包 / 按话导出」与导出按钮禁用状态时应使用本函数而非 chapters.length。
+ */
+export function hasUsableChapters(chapters: Pick<Chapter, "paths">[]): boolean {
+  return chapters.some((c) => c.paths.length > 0);
+}
+
+/** 可导出的话数量（跳过 0 页空话）。 */
+export function countUsableChapters(chapters: Pick<Chapter, "paths">[]): number {
+  return chapters.reduce((n, c) => (c.paths.length > 0 ? n + 1 : n), 0);
 }
 
 /** 分话页归属移动的目标：某个已有话，或未分组。 */
@@ -374,6 +399,11 @@ export function movePagesBetweenChapters(
       const merged = new Set([...c.paths, ...effective].filter((p) => order.has(p)));
       const nextPaths = [...merged].sort((a, b) => order.get(a)! - order.get(b)!);
       next.push({ ...c, paths: nextPaths });
+      return;
+    }
+    if (c.paths.length === 0) {
+      // 空话不参与移出，也不会被当作被移空的话移除
+      next.push(c);
       return;
     }
     const kept = c.paths.filter((p) => !moving.has(p));

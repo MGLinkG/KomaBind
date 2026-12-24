@@ -177,10 +177,12 @@ export default function SettingsDrawer({
                           {c.name}
                         </span>
                         <span className="dci-meta">
-                          {t("{{n}} 页 · {{range}}", {
-                            n: count,
-                            range: chapterRangeLabel(task.pages, c),
-                          })}
+                          {count === 0
+                            ? t("0 页")
+                            : t("{{n}} 页 · {{range}}", {
+                                n: count,
+                                range: chapterRangeLabel(task.pages, c),
+                              })}
                         </span>
                       </li>
                     );

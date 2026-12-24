@@ -6,7 +6,9 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   DndContext,
   DragOverlay,
@@ -44,8 +46,15 @@ import type { Chapter, ComicTask, CropRect, PageImage } from "@/types";
 const CHAPTER_DROP_PREFIX = "chapter:";
 const UNASSIGNED_DROP_ID = "unassigned";
 const NEW_CHAPTER_DROP_ID = "new-chapter";
-/** 在「未分组」上悬停多久后触发「松开新建一话」。 */
-const NEW_CHAPTER_DWELL_MS = 800;
+/** 「还没有分话」空状态卡片：无分话时可拖入直接创建第一话 */
+const EMPTY_STATE_DROP_ID = "empty-new-chapter";
+/** 列表空白背景：悬停片刻触发新建一话 */
+const CHAPTER_BODY_DROP_ID = "chapter-body";
+/** 在分组/空白上悬停多久后确认目标（松开生效） */
+const HOVER_ARM_MS = 800;
+/** 右键菜单尺寸估算（用于视口边缘避让） */
+const CONTEXT_MENU_WIDTH = 188;
+const CONTEXT_MENU_HEIGHT = 48;
 
 const chapterDropId = (chapterId: string) => `${CHAPTER_DROP_PREFIX}${chapterId}`;
 
@@ -85,6 +94,8 @@ interface ChapterViewProps {
   onCropPage: (index: number, crop: CropRect | null, scope: CropScope) => void;
   /** 拖拽新建话：name 为默认话名，paths 为拖入的页面 */
   onCreateChapterFromDrag: (name: string, paths: string[]) => void;
+  /** 未分组快捷入口：创建 0 页空话并自动进入改名 */
+  onCreateEmptyChapter: () => void;
   /** 新建后需要自动进入话名编辑的话 id */
   pendingRenameId: string | null;
   onPendingRenameConsumed: () => void;
@@ -365,6 +376,7 @@ function ChapterGroup({
   dragPaths,
   dropInfo,
   overThumb,
+  armed,
   onSelect,
   shouldIgnoreClick,
   onOpen,
@@ -386,6 +398,8 @@ function ChapterGroup({
   dragPaths: Set<string>;
   dropInfo: DropInfo | null;
   overThumb: { path: string; cls: string } | null;
+  /** 已在话分组上悬停确认（松手移入） */
+  armed: boolean;
   onSelect: (path: string, shiftKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
@@ -475,7 +489,13 @@ function ChapterGroup({
     }
   };
 
-  const dropClass = isOver ? (dropInfo?.noop ? " drop-noop" : " drop-target") : "";
+  const dropClass = isOver
+    ? armed
+      ? " drop-target drop-armed"
+      : dropInfo?.noop
+        ? " drop-noop"
+        : " drop-target"
+    : "";
   const showDropHint = isOver && dropInfo !== null;
   const actionsDisabled = busy || selecting;
 
@@ -503,7 +523,9 @@ function ChapterGroup({
           </span>
         )}
         <span className="cg-count">{t("{{n}} 页", { n: groupPages.length })}</span>
-        <span className="cg-range">{chapterRangeLabel(task.pages, chapter)}</span>
+        {groupPages.length > 0 && (
+          <span className="cg-range">{chapterRangeLabel(task.pages, chapter)}</span>
+        )}
         {showDropHint && (
           <span className={`cg-drop-hint${dropInfo.noop ? " noop" : ""}`} role="status">
             {dropInfo.text}
@@ -575,7 +597,10 @@ function ChapterGroup({
   );
 }
 
-/** 未分组区域：既是页面容器也是拖拽移出话的放置目标；悬停片刻可触发新建话。 */
+type WindowKeyboardEvent = WindowEventMap["keydown"];
+type WindowPointerEvent = WindowEventMap["pointerdown"];
+
+/** 未分组区域：页面容器 + 拖拽移出话的放置目标；支持悬停新建、头部按钮与右键快速新建空话。 */
 function UnassignedGroup({
   pages,
   indexMap,
@@ -586,6 +611,7 @@ function UnassignedGroup({
   dropInfo,
   overThumb,
   newChapterArmed,
+  onCreateEmptyChapter,
   onSelect,
   shouldIgnoreClick,
   onOpen,
@@ -601,6 +627,7 @@ function UnassignedGroup({
   dropInfo: DropInfo | null;
   overThumb: { path: string; cls: string } | null;
   newChapterArmed: boolean;
+  onCreateEmptyChapter: () => void;
   onSelect: (path: string, shiftKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
@@ -622,12 +649,79 @@ function UnassignedGroup({
         : " drop-target"
     : "";
   const showDropHint = isOver && dropInfo !== null;
+  const actionsDisabled = busy || selecting;
+
+  // 右键菜单 / 键盘菜单键（Shift+F10）打开，位置限制在视口内
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuItemRef = useRef<HTMLButtonElement>(null);
+
+  const openMenu = (x: number, y: number) => {
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+    setMenu({
+      x: Math.max(8, Math.min(x, vw - CONTEXT_MENU_WIDTH - 8)),
+      y: Math.max(8, Math.min(y, vh - CONTEXT_MENU_HEIGHT - 8)),
+    });
+  };
+
+  const handleContextMenu = (e: ReactMouseEvent<HTMLElement>) => {
+    if (actionsDisabled) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY);
+  };
+
+  const handleMenuKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (actionsDisabled) return;
+    if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+    e.preventDefault();
+    const target = e.target as HTMLElement | null;
+    const rect = target?.getBoundingClientRect?.();
+    openMenu(rect ? rect.left + 12 : 24, rect ? rect.bottom + 4 : 24);
+  };
+
+  useEffect(() => {
+    if (!menu) return;
+    menuItemRef.current?.focus();
+    const onPointerDown = (e: WindowPointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(".ctx-menu")) return;
+      setMenu(null);
+    };
+    const onKeyDown = (e: WindowKeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMenu(null);
+    };
+    const close = () => setMenu(null);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [menu]);
+
+  // 进入选择模式或忙碌时收起菜单，避免与勾选/改名冲突
+  useEffect(() => {
+    if (actionsDisabled) setMenu(null);
+  }, [actionsDisabled]);
 
   return (
     <section
       ref={setNodeRef}
       className={`chapter-group unassigned${pages.length === 0 ? " is-empty" : ""}${dropClass}`}
       aria-label={t("未分组页面")}
+      onContextMenu={handleContextMenu}
+      onKeyDown={handleMenuKey}
     >
       <header className="chapter-group-head">
         <span className="cg-dot" aria-hidden="true" />
@@ -640,6 +734,16 @@ function UnassignedGroup({
           </span>
         )}
         <span className="cg-spacer" />
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm cg-new-btn"
+          onClick={onCreateEmptyChapter}
+          disabled={actionsDisabled}
+          title={t("新建空话并进入改名，随后可把页面拖进去")}
+        >
+          <PlusIcon size={12} />
+          {t("新建话")}
+        </button>
       </header>
       {pages.length === 0 ? (
         <div className="cg-empty">
@@ -672,7 +776,94 @@ function UnassignedGroup({
           </div>
         </SortableContext>
       )}
+      {menu && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="ctx-menu"
+              role="menu"
+              aria-label={t("未分组操作")}
+              style={{ left: menu.x, top: menu.y }}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <button
+                ref={menuItemRef}
+                type="button"
+                role="menuitem"
+                className="ctx-menu-item"
+                onClick={() => {
+                  setMenu(null);
+                  onCreateEmptyChapter();
+                }}
+              >
+                <PlusIcon size={13} />
+                <span>{t("新建空话")}</span>
+              </button>
+            </div>,
+            document.body,
+          )
+        : null}
     </section>
+  );
+}
+
+/** 「还没有分话」空状态卡片：无分话时作为投放区，拖入即刻新建第一话。 */
+function EmptyStateCard({
+  name,
+  dragging,
+  busy,
+  canSelect,
+  onStartSelect,
+}: {
+  name: string;
+  dragging: boolean;
+  busy: boolean;
+  canSelect: boolean;
+  onStartSelect: () => void;
+}) {
+  const t = useT();
+  const { setNodeRef, isOver } = useDroppable({ id: EMPTY_STATE_DROP_ID });
+  const dropClass = dragging ? (isOver ? " is-dragging drop-target" : " is-dragging") : "";
+  return (
+    <div ref={setNodeRef} className={`cv-empty${dropClass}`}>
+      <div className="cv-empty-title">{t("还没有分话")}</div>
+      <div className="cv-empty-desc">
+        {t("点击「选择分话」勾选若干页后点「完成」或「打包为 1 话」。")}
+        {t("也可以直接把缩略图拖到其他话或「未分组」调整归属。")}
+        {t(
+          "每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
+        )}
+        {t("也可以把缩略图直接拖到这里新建一话。")}
+      </div>
+      <button
+        type="button"
+        className="btn btn-tonal btn-sm"
+        onClick={onStartSelect}
+        disabled={busy || !canSelect}
+      >
+        {t("选择分话")}
+      </button>
+      {dragging && (
+        <div className={`cv-empty-drop${isOver ? " over" : ""}`} role="status">
+          {isOver ? t("松开新建「{{name}}」", { name }) : t("拖入此处即可新建一话")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 分话列表背景投放区：让列表空白处可承接悬停新建，非拖拽时不影响点击。 */
+function ChapterBodyDrop({
+  className,
+  children,
+}: {
+  className: string;
+  children: ReactNode;
+}) {
+  const { setNodeRef } = useDroppable({ id: CHAPTER_BODY_DROP_ID });
+  return (
+    <div ref={setNodeRef} className={`chapter-view-body${className ? ` ${className}` : ""}`}>
+      {children}
+    </div>
   );
 }
 
@@ -753,6 +944,7 @@ export default function ChapterView({
   onRenamePage,
   onCropPage,
   onCreateChapterFromDrag,
+  onCreateEmptyChapter,
   pendingRenameId,
   onPendingRenameConsumed,
   viewerScope,
@@ -777,6 +969,10 @@ export default function ChapterView({
   const pagePathSet = useMemo(() => new Set(pages.map((p) => p.path)), [pages]);
   const unassigned = useMemo(() => unassignedPages(pages, chapters), [pages, chapters]);
   const assignedCount = pages.length - unassigned.length;
+  const hasExportableChapter = useMemo(
+    () => chapters.some((c) => pagesOfChapter(pages, c).length > 0),
+    [chapters, pages],
+  );
 
   const ownerByPath = useMemo(() => {
     const owners = new Map<string, string>();
@@ -931,14 +1127,15 @@ export default function ChapterView({
   const [overId, setOverId] = useState<string | null>(null);
   const [dropSide, setDropSide] = useState<DropSide>("before");
   const dropSideRef = useRef<DropSide>("before");
-  const [dwellArmed, setDwellArmed] = useState(false);
+  /** 悬停已确认的目标 id：话分组（松手移入）或未分组/列表空白（松手新建）；其余目标直接判定 */
+  const [armedId, setArmedId] = useState<string | null>(null);
   const lastDragEndRef = useRef(0);
 
   useEffect(() => {
     dragStateRef.current = null;
     setDragState(null);
     setOverId(null);
-    setDwellArmed(false);
+    setArmedId(null);
     dropSideRef.current = "before";
     setDropSide("before");
   }, [task.id, selectMode]);
@@ -952,20 +1149,24 @@ export default function ChapterView({
     useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
   );
 
-  // 指针命中优先级：页面 > 新建一话投放区 > 话分组/未分组
+  // 指针命中优先级：页面缩略图 > 新建投放区（底部/空状态卡片）> 话分组/未分组 > 列表空白背景
   const collisionDetection = useCallback<CollisionDetection>(
     (args) => {
       const hits = pointerWithin(args);
       if (hits.length === 0) return [];
       const pageHit = hits.find((h) => pagePathSet.has(String(h.id)));
       if (pageHit) return [pageHit];
-      const newHit = hits.find((h) => h.id === NEW_CHAPTER_DROP_ID);
+      const newHit = hits.find(
+        (h) => h.id === NEW_CHAPTER_DROP_ID || h.id === EMPTY_STATE_DROP_ID,
+      );
       if (newHit) return [newHit];
       const groupHit = hits.find(
         (h) =>
           h.id === UNASSIGNED_DROP_ID || String(h.id).startsWith(CHAPTER_DROP_PREFIX),
       );
-      return groupHit ? [groupHit] : hits;
+      if (groupHit) return [groupHit];
+      const bodyHit = hits.find((h) => h.id === CHAPTER_BODY_DROP_ID);
+      return bodyHit ? [bodyHit] : hits;
     },
     [pagePathSet],
   );
@@ -988,7 +1189,7 @@ export default function ChapterView({
     dragStateRef.current = state;
     setDragState(state);
     setOverId(null);
-    setDwellArmed(false);
+    setArmedId(null);
     dropSideRef.current = "before";
     setDropSide("before");
   };
@@ -1012,15 +1213,29 @@ export default function ChapterView({
     }
   };
 
-  // 在「未分组」上悬停超过阈值后触发新建话（离开或拖拽结束即复位）
+  // 悬停确认：在未分组/列表空白上停留片刻 → 松开新建；在已有话上停留片刻 → 松开移入。
+  // 离开目标、切换到页面缩略图或拖拽结束即复位；同组目标（无归属变化）不确认。
   useEffect(() => {
-    if (!dragState || overId !== UNASSIGNED_DROP_ID) {
-      setDwellArmed(false);
+    if (!dragState || !overId) {
+      setArmedId(null);
       return;
     }
-    const timer = window.setTimeout(() => setDwellArmed(true), NEW_CHAPTER_DWELL_MS);
+    let candidate: string | null = null;
+    if (overId === UNASSIGNED_DROP_ID || overId === CHAPTER_BODY_DROP_ID) {
+      candidate = overId;
+    } else if (overId.startsWith(CHAPTER_DROP_PREFIX)) {
+      const id = overId.slice(CHAPTER_DROP_PREFIX.length);
+      const noop = dragState.paths.every((p) => ownerByPath.get(p) === id);
+      if (!noop) candidate = overId;
+    }
+    if (!candidate) {
+      setArmedId(null);
+      return;
+    }
+    setArmedId(null);
+    const timer = window.setTimeout(() => setArmedId(candidate), HOVER_ARM_MS);
     return () => window.clearTimeout(timer);
-  }, [dragState, overId]);
+  }, [dragState, overId, ownerByPath]);
 
   const finishDrag = () => {
     lastDragEndRef.current = performance.now();
@@ -1028,7 +1243,7 @@ export default function ChapterView({
     dragStateRef.current = null;
     setDragState(null);
     setOverId(null);
-    setDwellArmed(false);
+    setArmedId(null);
     return state;
   };
 
@@ -1040,14 +1255,19 @@ export default function ChapterView({
     const overKey = event.over ? String(event.over.id) : null;
     if (!overKey) return;
 
-    // 拖到新建话投放区（或已在未分组悬停触发）→ 用默认话名创建新话并自动进入改名
+    // 拖到新建投放区（底部/空状态卡片直接触发；未分组/列表空白需悬停确认）→ 默认话名建话并自动改名
     if (
       overKey === NEW_CHAPTER_DROP_ID ||
-      (overKey === UNASSIGNED_DROP_ID && dwellArmed)
+      overKey === EMPTY_STATE_DROP_ID ||
+      (overKey === UNASSIGNED_DROP_ID && armedId === UNASSIGNED_DROP_ID) ||
+      (overKey === CHAPTER_BODY_DROP_ID && armedId === CHAPTER_BODY_DROP_ID)
     ) {
       onCreateChapterFromDrag(nextChapterName, state.paths);
       return;
     }
+
+    // 列表空白处未悬停确认：松手取消，不做变化
+    if (overKey === CHAPTER_BODY_DROP_ID) return;
 
     if (overKey === UNASSIGNED_DROP_ID) {
       onMovePages(state.paths, { type: "unassigned" });
@@ -1091,11 +1311,11 @@ export default function ChapterView({
     finishDrag();
   };
 
-  // 悬停目标提示：高亮由 useDroppable 的 isOver 驱动，文案按是否会产生变化区分
+  // 悬停目标提示：高亮由 useDroppable 的 isOver 驱动，文案按是否已悬停确认区分
   const dropInfo = useMemo<DropInfo | null>(() => {
     if (!dragState || !overId) return null;
     if (overId === UNASSIGNED_DROP_ID) {
-      if (dwellArmed) {
+      if (armedId === UNASSIGNED_DROP_ID) {
         return {
           noop: false,
           text: t("松开新建「{{name}}」", { name: nextChapterName }),
@@ -1112,15 +1332,22 @@ export default function ChapterView({
       const chapter = chapters.find((c) => c.id === id);
       if (!chapter) return null;
       const noop = dragState.paths.every((p) => ownerByPath.get(p) === id);
+      if (noop) {
+        return {
+          noop: true,
+          text: t("已在「{{name}}」，松开无变化", { name: chapter.name }),
+        };
+      }
       return {
-        noop,
-        text: noop
-          ? t("已在「{{name}}」，松开无变化", { name: chapter.name })
-          : t("松开移入「{{name}}」", { name: chapter.name }),
+        noop: false,
+        text:
+          armedId === overId
+            ? t("已悬停确认 · 松开移入「{{name}}」", { name: chapter.name })
+            : t("松开移入「{{name}}」", { name: chapter.name }),
       };
     }
     return null;
-  }, [dragState, overId, dwellArmed, nextChapterName, ownerByPath, chapters, t]);
+  }, [dragState, overId, armedId, nextChapterName, ownerByPath, chapters, t]);
 
   const dragPaths = useMemo(
     () => new Set(dragState?.paths ?? []),
@@ -1183,7 +1410,7 @@ export default function ChapterView({
               type="button"
               className="btn btn-primary btn-sm"
               onClick={onExportAllChapters}
-              disabled={busy || chapters.length === 0}
+              disabled={busy || !hasExportableChapter}
               title={t("每个话导出为一个 CBZ；未分组的页面不会被包含")}
             >
               {t("导出全部话")}
@@ -1200,26 +1427,23 @@ export default function ChapterView({
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
-        <div className="chapter-view-body">
+        <ChapterBodyDrop
+          className={
+            overId === CHAPTER_BODY_DROP_ID
+              ? armedId === CHAPTER_BODY_DROP_ID
+                ? "drop-new-bg armed"
+                : "drop-new-bg"
+              : ""
+          }
+        >
           {!selecting && chapters.length === 0 && (
-            <div className="cv-empty">
-              <div className="cv-empty-title">{t("还没有分话")}</div>
-              <div className="cv-empty-desc">
-                {t("点击「选择分话」勾选若干页后点「完成」或「打包为 1 话」。")}
-                {t("也可以直接把缩略图拖到其他话或「未分组」调整归属。")}
-                {t(
-                  "每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
-                )}
-              </div>
-              <button
-                type="button"
-                className="btn btn-tonal btn-sm"
-                onClick={onStartSelect}
-                disabled={busy || pages.length === 0}
-              >
-                {t("选择分话")}
-              </button>
-            </div>
+            <EmptyStateCard
+              name={nextChapterName}
+              dragging={dragState !== null}
+              busy={busy}
+              canSelect={pages.length > 0}
+              onStartSelect={onStartSelect}
+            />
           )}
 
           {chapters.map((chapter) => (
@@ -1235,6 +1459,7 @@ export default function ChapterView({
               dragPaths={dragPaths}
               dropInfo={dropInfo}
               overThumb={overThumb}
+              armed={armedId === chapterDropId(chapter.id)}
               onSelect={handleThumbSelect}
               shouldIgnoreClick={shouldIgnoreClick}
               onOpen={(path) => openViewer(chapter.id, path)}
@@ -1257,7 +1482,8 @@ export default function ChapterView({
             dragPaths={dragPaths}
             dropInfo={dropInfo}
             overThumb={overThumb}
-            newChapterArmed={dwellArmed}
+            newChapterArmed={armedId === UNASSIGNED_DROP_ID}
+            onCreateEmptyChapter={onCreateEmptyChapter}
             onSelect={handleThumbSelect}
             shouldIgnoreClick={shouldIgnoreClick}
             onOpen={(path) => openViewer(null, path)}
@@ -1266,14 +1492,33 @@ export default function ChapterView({
           />
 
           {dragState && (
-            <NewChapterZone name={nextChapterName} armed={dwellArmed} />
+            <NewChapterZone
+              name={nextChapterName}
+              armed={
+                armedId === UNASSIGNED_DROP_ID || armedId === CHAPTER_BODY_DROP_ID
+              }
+            />
           )}
-        </div>
+        </ChapterBodyDrop>
 
         <DragOverlay dropAnimation={null}>
           {dragState ? <DragPreview state={dragState} /> : null}
         </DragOverlay>
       </DndContext>
+
+      {dragState && overId === CHAPTER_BODY_DROP_ID && (
+        <div
+          className={`cv-body-drop-hint${armedId === CHAPTER_BODY_DROP_ID ? " armed" : ""}`}
+          role="status"
+        >
+          <PlusIcon size={14} />
+          <span>
+            {armedId === CHAPTER_BODY_DROP_ID
+              ? t("松开新建「{{name}}」", { name: nextChapterName })
+              : t("停留片刻即可新建一话")}
+          </span>
+        </div>
+      )}
 
       {preview && viewerPages && viewerPage && viewerIndex >= 0 && (
         <ImageViewer

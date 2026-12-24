@@ -7,7 +7,9 @@ import {
   chapterFileStem,
   chapterNumberFromName,
   chapterRangeLabel,
+  countUsableChapters,
   defaultChapterName,
+  hasUsableChapters,
   movePagesBetweenChapters,
   movePagesNearTarget,
   parseChapterNumber,
@@ -439,5 +441,81 @@ describe("分话视图组内拖拽排序与跨话插入", () => {
     expect(movePagesNearTarget(list, [p(2)], p(1), "after")).toBeNull();
     expect(movePagesNearTarget(list, [p(1)], p(9), "before")).toBeNull();
     expect(movePagesNearTarget(list, [p(9)], p(1), "before")).toBeNull();
+  });
+});
+
+describe("空话（0 页话）的保留与导出边界", () => {
+  const p = (n: number) => `/comic/${String(n).padStart(3, "0")}.jpg`;
+  const empty: Chapter = { id: "ch_e", name: "第一话", paths: [] };
+
+  it("addChapter 新建话或移页时保留已有空话", () => {
+    const withEmpty: Chapter[] = [
+      empty,
+      { id: "ch_1", name: "第二话", paths: [p(1)] },
+    ];
+    // 新建话取走 001：第二话被移空移除，但空话保留
+    const after = addChapter(
+      withEmpty,
+      { id: "ch_2", name: "第三话", paths: [p(1), p(2)] },
+      pages(3),
+    );
+    expect(after.map((c) => c.id)).toEqual(["ch_e", "ch_2"]);
+    expect(after[0].paths).toEqual([]);
+  });
+
+  it("removePathsFromChapters 删除页面时不会连带移除空话", () => {
+    const chapters: Chapter[] = [
+      empty,
+      { id: "ch_1", name: "第二话", paths: [p(1), p(2)] },
+    ];
+    const next = removePathsFromChapters(chapters, [p(1), p(2)]);
+    expect(next).toEqual([empty]);
+    // 没有实际变化时保持原引用
+    expect(removePathsFromChapters(chapters, [p(9)])).toBe(chapters);
+  });
+
+  it("movePagesBetweenChapters 移出页面不波及空话，空话可作为目标移入", () => {
+    const chapters: Chapter[] = [
+      empty,
+      { id: "ch_1", name: "第二话", paths: [p(1), p(2)] },
+    ];
+    const ps = pages(3);
+    const toUnassigned = movePagesBetweenChapters(chapters, ps, [p(1), p(2)], {
+      type: "unassigned",
+    });
+    expect(toUnassigned.chapters).toEqual([empty]);
+    expect(toUnassigned.removed.map((r) => r.chapter.id)).toEqual(["ch_1"]);
+
+    const intoEmpty = movePagesBetweenChapters(chapters, ps, [p(2)], {
+      type: "chapter",
+      id: "ch_e",
+    });
+    expect(intoEmpty.chapters.find((c) => c.id === "ch_e")?.paths).toEqual([p(2)]);
+    expect(intoEmpty.movedPaths).toEqual([p(2)]);
+    expect(intoEmpty.removed).toEqual([]);
+    expect(intoEmpty.chapters.find((c) => c.id === "ch_1")?.paths).toEqual([p(1)]);
+  });
+
+  it("导出规划跳过空话；仅有空话时回退整本并标记为无可用话", () => {
+    const onlyEmpty = task([{ id: "e", name: "第一话", paths: [] }]);
+    const plan = planTaskExport(onlyEmpty, false);
+    expect(plan.whole).toBe(true);
+    expect(plan.chapterCount).toBe(0);
+    expect(plan.drafts.map((t) => t.id)).toEqual(["t1"]);
+    expect(hasUsableChapters(onlyEmpty.chapters)).toBe(false);
+    expect(countUsableChapters(onlyEmpty.chapters)).toBe(0);
+
+    const mixed = task([
+      { id: "e", name: "第一话", paths: [] },
+      { id: "a", name: "第二话", paths: [p(1)] },
+      { id: "b", name: "第三话", paths: [p(2)] },
+    ]);
+    const mixedPlan = planTaskExport(mixed, false);
+    expect(mixedPlan.whole).toBe(false);
+    expect(mixedPlan.chapterCount).toBe(2);
+    expect(mixedPlan.drafts.map((t) => t.title)).toEqual(["海贼王-第二话", "海贼王-第三话"]);
+    expect(mixedPlan.unassignedPages).toBe(4);
+    expect(hasUsableChapters(mixed.chapters)).toBe(true);
+    expect(countUsableChapters(mixed.chapters)).toBe(2);
   });
 });
