@@ -35,6 +35,20 @@ describe("Windows 安装器图标刷新钩子", () => {
     expect(src).toContain("0x00001000");
     expect(src).toContain("0x08000000");
     expect(src).toContain("0x1005");
-    expect((src.match(/SHChangeNotify/g) ?? []).length).toBe(4);
+    expect((src.match(/SHChangeNotify/g) ?? []).length).toBe(5);
+  });
+
+  it("更新模式下重建桌面与开始菜单快捷方式以刷新旧图标", () => {
+    const key = Object.keys(hookFiles).find((p) => p.endsWith("/installer-hooks.nsh"));
+    const src = key ? hookFiles[key] : "";
+    expect(src).toMatch(/^[\x00-\x7F]*$/);
+    expect(src).toContain("${If} $NoShortcutMode != 1");
+    expect(src).toContain("${If} $UpdateMode = 1");
+    expect(src).toContain('CreateShortcut "$DESKTOP\\${PRODUCTNAME}.lnk" "$INSTDIR\\${MAINBINARYNAME}.exe"');
+    expect(src).toContain(
+      'CreateShortcut "$SMPROGRAMS\\${PRODUCTNAME}.lnk" "$INSTDIR\\${MAINBINARYNAME}.exe"',
+    );
+    expect(src).toContain('CreateShortcut "$SMPROGRAMS\\$AppStartMenuFolder\\${PRODUCTNAME}.lnk"');
+    expect(src).toContain('!insertmacro SetLnkAppUserModelId "$DESKTOP\\${PRODUCTNAME}.lnk"');
   });
 });
