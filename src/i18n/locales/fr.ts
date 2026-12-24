@@ -572,4 +572,8 @@ export const fr: Dict = {
   "拖入此处即可新建一话": "Déposez ici pour créer un chapitre",
   "已悬停确认 · 松开移入「{{name}}」": "Survol confirmé · Relâchez pour déplacer vers « {{name}} »",
   "停留片刻即可新建一话": "Maintenez un instant pour créer un chapitre",
+  "立即更新": "Mettre à jour maintenant",
+  "稍后": "Plus tard",
+  "后台下载": "Télécharger en arrière-plan",
+  "查看更新详情": "Voir les détails de la mise à jour",
 };

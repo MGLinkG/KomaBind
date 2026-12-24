@@ -695,4 +695,8 @@ export const en = {
   "拖入此处即可新建一话": "Drop here to create a chapter",
   "已悬停确认 · 松开移入「{{name}}」": "Hover confirmed · Release to move into \"{{name}}\"",
   "停留片刻即可新建一话": "Hold briefly to create a chapter",
+  "立即更新": "Update now",
+  "稍后": "Later",
+  "后台下载": "Download in background",
+  "查看更新详情": "View update details",
 };

@@ -82,6 +82,24 @@ export function buildLatestJson({
   };
 }
 
+/**
+ * 读取仓库内该标签的发布说明文件（.github/release-notes/<tag>.md），
+ * 作为 latest.json 的 notes 供应用内更新弹窗展示。文件不存在或为空时返回 undefined。
+ */
+export function readReleaseNotes(tag, cwd = process.cwd()) {
+  const version = String(tag ?? "").trim();
+  if (!version) return undefined;
+  try {
+    const text = readFileSync(
+      join(cwd, ".github", "release-notes", `${version}.md`),
+      "utf8",
+    ).trim();
+    return text || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function main() {
   const [dir, tag] = process.argv.slice(2);
   if (!dir || !tag) {
@@ -97,11 +115,13 @@ function main() {
       }
     })
     .sort();
+  // 更新说明优先取环境变量，其次读取仓库内随标签提交的发布说明文件。
+  const notes = process.env.LATEST_JSON_NOTES?.trim() || readReleaseNotes(tag);
   const latest = buildLatestJson({
     files,
     tag,
     readSignature: (name) => readFileSync(join(dir, name), "utf8"),
-    notes: process.env.LATEST_JSON_NOTES,
+    notes,
   });
   const out = join(dir, "latest.json");
   writeFileSync(out, `${JSON.stringify(latest, null, 2)}\n`);

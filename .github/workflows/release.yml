@@ -155,6 +155,7 @@ jobs:
           ls -la assets
 
       # 生成应用内更新读取的 latest.json（必须包含双平台签名，缺一即失败）
+      # notes 优先取仓库内 .github/release-notes/<tag>.md，供应用内启动更新弹窗展示。
       - name: Generate latest.json
         run: node scripts/generate-latest-json.mjs assets "$RELEASE_TAG"
 

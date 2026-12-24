@@ -32,13 +32,44 @@ export type UpdateState =
   | { status: "ready"; info: UpdateInfo }
   | { status: "error"; message: string; info?: UpdateInfo };
 
+/** 启动更新提示流程：未触发 / 待展示 / 已关闭（本次启动不再弹出）。 */
+export type StartupPromptFlow = "none" | "prompting" | "dismissed";
+
+/** 启动自动检查：正式版每次启动运行一次，开发模式跳过以免干扰开发。 */
+export function shouldAutoCheckUpdates(isDev: boolean): boolean {
+  return !isDev;
+}
+
+/**
+ * 启动更新弹窗是否处于可展示状态：
+ * 只有启动静默检测触发的流程（flow === "prompting"）且更新处于可用、下载中、
+ * 已安装或安装失败（带版本信息）时才展示；已是最新、检查失败或用户已关闭时不展示。
+ */
+export function isStartupPromptVisible(
+  flow: StartupPromptFlow,
+  state: UpdateState,
+): boolean {
+  if (flow !== "prompting") return false;
+  switch (state.status) {
+    case "available":
+    case "downloading":
+    case "ready":
+      return true;
+    case "error":
+      return Boolean(state.info);
+    default:
+      return false;
+  }
+}
+
 export interface AppUpdater {
   state: UpdateState;
-  /** 是否显示顶部「发现新版本」提示条（用户未关闭时）。 */
-  bannerVisible: boolean;
-  /** 设置按钮是否显示有新版本的角标。 */
+  /** 启动检测发现新版本后是否展示启动更新弹窗（欢迎弹窗关闭后才实际显示）。 */
+  startupPromptVisible: boolean;
+  /** 关闭启动更新弹窗：本次启动不再弹出；下载中关闭则下载在后台继续。 */
+  dismissStartupPrompt: () => void;
+  /** 设置按钮是否显示有新版本的角标（已安装待重启时同样保留，提示可从设置重启）。 */
   hasUpdateBadge: boolean;
-  dismissBanner: () => void;
   /** 启动后的静默检查：只在发现新版本时更新状态，失败不打扰。 */
   checkSilently: () => Promise<void>;
   /** 设置页手动检查：结果（含失败）都会反映到 state。 */
@@ -127,7 +158,7 @@ function toInfo(update: Update): UpdateInfo {
 /** 更新检查与安装状态机（应用级单例，随 App 挂载一次）。 */
 export function useAppUpdater(): AppUpdater {
   const [state, setState] = useState<UpdateState>({ status: "idle" });
-  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [startupFlow, setStartupFlow] = useState<StartupPromptFlow>("none");
   const updateRef = useRef<Update | null>(null);
   const checkingRef = useRef(false);
   const silentCheckedRef = useRef(false);
@@ -153,6 +184,10 @@ export function useAppUpdater(): AppUpdater {
         if (update) {
           disposeUpdate();
           updateRef.current = update;
+          // 启动静默检测才触发启动更新弹窗；用户已在设置页手动发现更新时不再弹窗打扰。
+          if (silent && statusRef.current !== "available") {
+            setStartupFlow("prompting");
+          }
           setState({ status: "available", info: toInfo(update) });
         } else if (!silent) {
           setState({ status: "uptodate" });
@@ -229,13 +264,15 @@ export function useAppUpdater(): AppUpdater {
     );
   }, []);
 
-  const dismissBanner = useCallback(() => setBannerDismissed(true), []);
+  const dismissStartupPrompt = useCallback(() => {
+    setStartupFlow((prev) => (prev === "prompting" ? "dismissed" : prev));
+  }, []);
 
   return {
     state,
-    bannerVisible: state.status === "available" && !bannerDismissed,
-    hasUpdateBadge: state.status === "available",
-    dismissBanner,
+    startupPromptVisible: isStartupPromptVisible(startupFlow, state),
+    dismissStartupPrompt,
+    hasUpdateBadge: state.status === "available" || state.status === "ready",
     checkSilently,
     checkNow,
     install,

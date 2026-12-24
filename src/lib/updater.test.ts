@@ -5,6 +5,9 @@ import {
   downloadPercent,
   formatDownloadProgress,
   formatUpdateSize,
+  isStartupPromptVisible,
+  shouldAutoCheckUpdates,
+  type UpdateState,
 } from "./updater";
 
 // 以下断言基于中文界面文案；英文行为在 src/i18n/i18n.test.ts 中覆盖。
@@ -72,5 +75,44 @@ describe("更新错误中文化", () => {
     const msg = describeUpdateError(new Error("boom"));
     expect(msg).toBe("更新失败：boom");
     expect(describeUpdateError("")).toBe("更新失败，请稍后重试。");
+  });
+});
+
+describe("启动更新检测与提示弹窗状态", () => {
+  const info = {
+    version: "0.2.0",
+    currentVersion: "0.1.7",
+    date: "2026-12-24T00:00:00Z",
+    body: "## 新增\n- 启动更新提示弹窗",
+  };
+
+  it("正式版每次启动自动检查，开发模式跳过", () => {
+    expect(shouldAutoCheckUpdates(false)).toBe(true);
+    expect(shouldAutoCheckUpdates(true)).toBe(false);
+  });
+
+  it("仅启动静默检测触发的可用更新展示弹窗，并在下载/安装/失败时保持展示", () => {
+    const cases: [UpdateState, boolean][] = [
+      [{ status: "idle" }, false],
+      [{ status: "checking" }, false],
+      [{ status: "uptodate" }, false],
+      [{ status: "available", info }, true],
+      [
+        { status: "downloading", info, downloaded: 10, total: 100, installing: false },
+        true,
+      ],
+      [
+        { status: "downloading", info, downloaded: 100, total: 100, installing: true },
+        true,
+      ],
+      [{ status: "ready", info }, true],
+      [{ status: "error", message: "网络错误", info }, true],
+      [{ status: "error", message: "网络错误" }, false],
+    ];
+    for (const [state, expected] of cases) {
+      expect(isStartupPromptVisible("prompting", state), state.status).toBe(expected);
+      expect(isStartupPromptVisible("none", state), state.status).toBe(false);
+      expect(isStartupPromptVisible("dismissed", state), state.status).toBe(false);
+    }
   });
 });

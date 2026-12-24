@@ -11,6 +11,7 @@ import TitleBar from "@/components/TitleBar";
 import EmptyState from "@/components/EmptyState";
 import SettingsModal, { type SettingsPage } from "@/components/SettingsModal";
 import WelcomeDialog from "@/components/WelcomeDialog";
+import StartupUpdateDialog from "@/components/StartupUpdateDialog";
 import ExitConfirmDialog from "@/components/ExitConfirmDialog";
 import FilesRemovedDialog from "@/components/FilesRemovedDialog";
 import ExportChapterDialog from "@/components/ExportChapterDialog";
@@ -97,7 +98,7 @@ import {
   GITHUB_REPO,
   GITHUB_RELEASES,
 } from "@/lib/updates";
-import { useAppUpdater } from "@/lib/updater";
+import { shouldAutoCheckUpdates, useAppUpdater } from "@/lib/updater";
 import type { Chapter, ComicTask, PackOptions, PageImage, CropRect } from "@/types";
 
 interface Toast {
@@ -270,12 +271,17 @@ export default function App() {
     [],
   );
 
-  const { checkSilently, clearTransient } = updater;
+  const {
+    checkSilently,
+    clearTransient,
+    startupPromptVisible,
+    dismissStartupPrompt,
+  } = updater;
 
-  // 启动后延迟静默检查更新：发现新版本时显示顶部提示条并点亮设置角标；
-  // 失败或已是最新不打扰。开发模式不自动检查，避免干扰开发。
+  // 每次启动运行一次静默更新检测：发现新版本时在欢迎弹窗关闭后弹出更新提示弹窗
+  // 并点亮设置角标；失败或已是最新不打扰。开发模式不自动检查，避免干扰开发。
   useEffect(() => {
-    if (import.meta.env.DEV) return;
+    if (!shouldAutoCheckUpdates(import.meta.env.DEV)) return;
     const timer = window.setTimeout(() => {
       void checkSilently();
     }, 2500);
@@ -294,8 +300,9 @@ export default function App() {
 
   // 首次启动一次性提醒：关闭欢迎弹窗后提示「分话视图大图翻页范围」设置入口，
   // 写入本地标记后不再出现（老用户更新后首次启动同样会看到一次）。
+  // 若此时正在展示启动更新弹窗则延后到弹窗关闭后再提示，避免提示条被遮住而错过。
   useEffect(() => {
-    if (welcomeOpen || scopeNoticeShown) return;
+    if (welcomeOpen || scopeNoticeShown || startupPromptVisible) return;
     const timer = window.setTimeout(() => {
       setScopeNoticeShown(true);
       pushToast(
@@ -308,6 +315,7 @@ export default function App() {
   }, [
     welcomeOpen,
     scopeNoticeShown,
+    startupPromptVisible,
     setScopeNoticeShown,
     pushToast,
     openSettings,
@@ -447,19 +455,32 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // macOS 更新安装完成后若设置窗口已关闭，用提示条提醒重启（带「查看更新」入口）。
+  // macOS 更新安装完成后若设置窗口已关闭且不在启动更新弹窗流程中，
+  // 用提示条提醒重启（带「查看更新」入口）；启动弹窗自身会提示重启，避免重复。
   const updateStatus = updater.state.status;
   const prevUpdateStatusRef = useRef(updateStatus);
   useEffect(() => {
     const wasReady = prevUpdateStatusRef.current === "ready";
     prevUpdateStatusRef.current = updateStatus;
-    if (updateStatus === "ready" && !wasReady && !settingsOpen) {
+    if (
+      updateStatus === "ready" &&
+      !wasReady &&
+      !settingsOpen &&
+      !startupPromptVisible
+    ) {
       pushToast("ok", t("更新已安装，重启应用后生效"), {
         label: t("查看更新"),
         onClick: () => openSettings("update"),
       });
     }
-  }, [updateStatus, settingsOpen, openSettings, pushToast, t]);
+  }, [
+    updateStatus,
+    settingsOpen,
+    startupPromptVisible,
+    openSettings,
+    pushToast,
+    t,
+  ]);
 
   /** 按字段与方向返回新页序：原始顺序按 origIndex 本地排，其余走后端读取文件时间/大小。 */
   const sortPagesBy = useCallback(
@@ -1385,33 +1406,6 @@ export default function App() {
   return (
     <div className="app">
       <TitleBar onCloseRequest={requestClose} />
-      {updater.bannerVisible && updater.state.status === "available" && (
-        <div className="update-banner" role="status">
-          <span className="update-banner-dot" aria-hidden="true" />
-          <span className="update-banner-text">
-            <Trans
-              i18nKey="发现新版本 <b>v{{version}}</b>，可在应用内直接更新"
-              values={{ version: updater.state.info.version }}
-              components={{ b: <b /> }}
-            />
-          </span>
-          <span className="update-banner-spacer" />
-          <button
-            className="btn btn-primary btn-sm update-banner-btn"
-            onClick={() => openSettings("update")}
-          >
-            {t("查看更新")}
-          </button>
-          <button
-            className="update-banner-close"
-            onClick={updater.dismissBanner}
-            aria-label={t("关闭更新提示")}
-            title={t("关闭")}
-          >
-            ✕
-          </button>
-        </div>
-      )}
       <div className="app-body">
         <Sidebar
           tasks={tasks}
@@ -1521,6 +1515,20 @@ export default function App() {
           </button>
         )}
       </footer>
+
+      <StartupUpdateDialog
+        open={startupPromptVisible && !welcomeOpen}
+        state={updater.state}
+        taskCount={tasks.length}
+        onInstall={() => void updater.install()}
+        onRelaunch={() => void updater.relaunchApp()}
+        onLater={dismissStartupPrompt}
+        onOpenSettings={() => {
+          dismissStartupPrompt();
+          openSettings("update");
+        }}
+        onOpenReleases={() => openExternal(GITHUB_RELEASES)}
+      />
 
       <WelcomeDialog
         open={welcomeOpen}
