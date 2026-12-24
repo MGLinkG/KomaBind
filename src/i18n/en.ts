@@ -681,4 +681,8 @@ export const en = {
   "松开新建「{{name}}」": 'Release to create "{{name}}"',
   "松开移入目标话、调整顺序或新建一话":
     "Release to move into a chapter, reorder, or create a new chapter",
+  "程序文件已被删除": "Application files were removed",
+  "KomaBind 的程序文件已被删除或移走，应用即将自动退出。当前未保存的任务与编辑将丢失；如需继续使用，请重新安装 KomaBind。": "KomaBind's application files have been deleted or moved, so the app will quit automatically. Unsaved tasks and edits will be lost. Reinstall KomaBind to keep using it.",
+  "立即退出": "Quit now",
+  "{{n}} 秒后自动退出": "Quitting automatically in {{n}}s",
 };

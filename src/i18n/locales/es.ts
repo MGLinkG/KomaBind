@@ -558,4 +558,8 @@ export const es: Dict = {
   "松开新建「{{name}}」": "Suelta para crear «{{name}}»",
   "松开移入目标话、调整顺序或新建一话":
     "Suelta para mover a un capítulo, reordenar o crear un nuevo capítulo",
+  "程序文件已被删除": "Se eliminaron los archivos del programa",
+  "KomaBind 的程序文件已被删除或移走，应用即将自动退出。当前未保存的任务与编辑将丢失；如需继续使用，请重新安装 KomaBind。": "Los archivos de KomaBind se han eliminado o movido, por lo que la aplicación se cerrará automáticamente. Las tareas y ediciones no guardadas se perderán. Vuelve a instalar KomaBind para seguir usándolo.",
+  "立即退出": "Salir ahora",
+  "{{n}} 秒后自动退出": "Cierre automático en {{n}} s",
 };

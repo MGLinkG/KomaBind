@@ -12,6 +12,7 @@ import EmptyState from "@/components/EmptyState";
 import SettingsModal, { type SettingsPage } from "@/components/SettingsModal";
 import WelcomeDialog from "@/components/WelcomeDialog";
 import ExitConfirmDialog from "@/components/ExitConfirmDialog";
+import FilesRemovedDialog from "@/components/FilesRemovedDialog";
 import ExportChapterDialog from "@/components/ExportChapterDialog";
 import {
   CreateSourceDialog,
@@ -168,6 +169,8 @@ export default function App() {
   );
   const closeAction = parseCloseAction(rawCloseAction);
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
+  // 程序文件在运行期间被强制删除 / 移走：后端守护线程发来事件后显示不可关闭的退出提示
+  const [filesRemovedOpen, setFilesRemovedOpen] = useState(false);
   // 供只注册一次的窗口事件 / Esc 监听读取最新的关闭处理函数
   const requestCloseRef = useRef<() => void>(() => {});
   // 启动欢迎弹窗：仅内存状态，每次启动弹出一次；关闭后本次运行内不再出现。
@@ -316,6 +319,25 @@ export default function App() {
 
   const quitNow = useCallback(() => {
     quitApp().catch(() => {});
+  }, []);
+
+  // 监听后端「程序文件已被删除 / 移走」事件：显示不可关闭的说明弹窗并倒计时自动退出。
+  // 后端宽限期（6 秒）后也会兜底强制退出，前端此处的倒计时（4 秒）负责更快的正常退出。
+  useEffect(() => {
+    let disposed = false;
+    let unlistenRemoved: (() => void) | undefined;
+    listen("app-files-removed", () => {
+      setFilesRemovedOpen(true);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenRemoved = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlistenRemoved?.();
+    };
   }, []);
 
   const hideNow = useCallback(() => {
@@ -1503,6 +1525,12 @@ export default function App() {
         taskCount={tasks.length}
         onCancel={() => setExitDialogOpen(false)}
         onChoose={handleExitChoose}
+      />
+
+      <FilesRemovedDialog
+        open={filesRemovedOpen}
+        autoQuitSeconds={4}
+        onQuit={quitNow}
       />
 
       <SettingsModal

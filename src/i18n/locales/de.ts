@@ -558,4 +558,8 @@ export const de: Dict = {
   "松开新建「{{name}}」": "Loslassen, um „{{name}}“ zu erstellen",
   "松开移入目标话、调整顺序或新建一话":
     "Loslassen, um in ein Kapitel zu verschieben, umzusortieren oder ein neues Kapitel zu erstellen",
+  "程序文件已被删除": "Programmdateien wurden entfernt",
+  "KomaBind 的程序文件已被删除或移走，应用即将自动退出。当前未保存的任务与编辑将丢失；如需继续使用，请重新安装 KomaBind。": "Die Programmdateien von KomaBind wurden gelöscht oder verschoben. Die App wird automatisch beendet. Nicht gespeicherte Aufgaben und Änderungen gehen verloren. Installiere KomaBind neu, um es weiter zu verwenden.",
+  "立即退出": "Jetzt beenden",
+  "{{n}} 秒后自动退出": "Automatisches Beenden in {{n}} s",
 };

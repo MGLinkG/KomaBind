@@ -1,6 +1,7 @@
 mod access;
 mod comicinfo;
 mod crop;
+mod install_guard;
 mod models;
 mod packer;
 mod scanner;
@@ -368,6 +369,39 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// 启动安装文件守护线程：运行期间周期检查可执行文件是否仍在磁盘上。
+/// 若被强制删除或移走，先通知前端弹出不可关闭的说明弹窗并倒计时退出；
+/// 宽限期结束后后端仍兜底调用 `app.exit(0)`，确保进程不会继续“正常运行”。
+/// 开发模式下同样启用（连续缺失两次才判定，不会因编译替换文件误退出）。
+fn spawn_install_guard(app: AppHandle) {
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("install guard: cannot resolve current executable, watcher disabled: {e}");
+            return;
+        }
+    };
+    std::thread::spawn(move || {
+        let mut missing_ticks = 0u32;
+        loop {
+            std::thread::sleep(install_guard::POLL_INTERVAL);
+            let present = install_guard::executable_present(&exe);
+            if !install_guard::confirm_removed(present, &mut missing_ticks) {
+                continue;
+            }
+            eprintln!(
+                "install guard: executable removed or moved ({}), exiting shortly",
+                exe.display()
+            );
+            let _ = app.emit(install_guard::REMOVED_EVENT, ());
+            // 给前端留出展示说明并提前退出的时间；无论前端是否响应，宽限期后强制退出。
+            std::thread::sleep(install_guard::EXIT_GRACE);
+            app.exit(0);
+            return;
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -426,6 +460,9 @@ pub fn run() {
                     thumbnails::evict_cache_in(&dir, thumbnails::CACHE_LIMIT_BYTES);
                 });
             }
+
+            // 安装文件守护：程序文件在运行期间被强制删除 / 移走时自动退出。
+            spawn_install_guard(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

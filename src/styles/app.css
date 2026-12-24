@@ -4160,6 +4160,15 @@ select {
   margin-top: 18px;
 }
 
+/* ---------- 程序文件被删除提示弹窗（不可关闭，倒计时自动退出） ---------- */
+.files-removed-overlay {
+  z-index: 500;
+}
+.files-removed-dialog .exit-icon {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
 @media (max-width: 520px) {
   .welcome-card {
     padding: 18px 16px 16px;
