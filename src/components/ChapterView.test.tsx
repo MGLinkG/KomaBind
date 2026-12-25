@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import ChapterView from "./ChapterView";
+import ChapterView, { DRAG_OVERLAY_STYLE } from "./ChapterView";
 import { setLanguagePref } from "@/i18n";
 import type { Chapter, ComicTask } from "@/types";
+
+const chapterViewSource = import.meta.glob("./ChapterView.tsx", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
 
 const noop = () => {};
 
@@ -89,5 +95,14 @@ describe("分话视图：空状态投放与未分组快捷新建", () => {
     expect(html).toContain("New chapter");
     expect(html).toContain("You can also drag a thumbnail right here to create a chapter.");
     expect(html).not.toMatch(/[\u4e00-\u9fff]/);
+  });
+});
+
+describe("分话视图：拖拽浮层不拦截滚轮", () => {
+  it("DragOverlay 包装层设置 pointer-events: none，避免拖拽中滚轮无法滚动列表", () => {
+    // DragOverlay 默认 fixed 定位且接收指针事件，浮层不在滚动容器内会吞掉滚轮事件
+    expect(DRAG_OVERLAY_STYLE.pointerEvents).toBe("none");
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toMatch(/<DragOverlay[^>]*style=\{DRAG_OVERLAY_STYLE\}/);
   });
 });

@@ -52,6 +52,13 @@ const EMPTY_STATE_DROP_ID = "empty-new-chapter";
 const CHAPTER_BODY_DROP_ID = "chapter-body";
 /** 在分组/空白上悬停多久后确认目标（松开生效） */
 const HOVER_ARM_MS = 800;
+/**
+ * 拖拽浮层包装层样式：DragOverlay 默认 fixed 定位且接收指针事件，
+ * 浮层跟随指针时会成为滚轮事件的命中目标；它不在 .chapter-view-body 滚动容器内，
+ * 浏览器找不到可滚动祖先（html/body 为 overflow: hidden），导致拖拽中滚轮无法滚动分话列表。
+ * 设为 pointer-events: none 让滚轮穿透到底层滚动容器；传感器监听在 document 上，拖拽不受影响。
+ */
+export const DRAG_OVERLAY_STYLE = { pointerEvents: "none" } as const;
 /** 右键菜单尺寸估算（用于视口边缘避让） */
 const CONTEXT_MENU_WIDTH = 188;
 const CONTEXT_MENU_HEIGHT = 48;
@@ -1501,7 +1508,7 @@ export default function ChapterView({
           )}
         </ChapterBodyDrop>
 
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay dropAnimation={null} style={DRAG_OVERLAY_STYLE}>
           {dragState ? <DragPreview state={dragState} /> : null}
         </DragOverlay>
       </DndContext>
