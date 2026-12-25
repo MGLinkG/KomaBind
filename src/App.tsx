@@ -12,6 +12,7 @@ import EmptyState from "@/components/EmptyState";
 import SettingsModal, { type SettingsPage } from "@/components/SettingsModal";
 import WelcomeDialog from "@/components/WelcomeDialog";
 import StartupUpdateDialog from "@/components/StartupUpdateDialog";
+import RecycleBinDialog from "@/components/RecycleBinDialog";
 import ExitConfirmDialog from "@/components/ExitConfirmDialog";
 import FilesRemovedDialog from "@/components/FilesRemovedDialog";
 import ExportChapterDialog from "@/components/ExportChapterDialog";
@@ -68,6 +69,14 @@ import {
   naturalCompare,
   sanitizeFilename,
 } from "@/lib/filename";
+import {
+  addPageDeletion,
+  addTaskDeletion,
+  newRecycleId,
+  removeRecycleEntries,
+  restoreRecycleEntries,
+  type RecycleEntry,
+} from "@/lib/recycleBin";
 import { usePersistentState } from "@/lib/storage";
 import { dismissToast, enqueueToast } from "@/lib/toastQueue";
 import {
@@ -174,6 +183,9 @@ export default function App() {
   const [exitDialogOpen, setExitDialogOpen] = useState(false);
   // 程序文件在运行期间被强制删除 / 移走：后端守护线程发来事件后显示不可关闭的退出提示
   const [filesRemovedOpen, setFilesRemovedOpen] = useState(false);
+  // 回收站：仅本次运行有效，保存被移除的图片与整本任务；退出即清空
+  const [recycleEntries, setRecycleEntries] = useState<RecycleEntry[]>([]);
+  const [recycleOpen, setRecycleOpen] = useState(false);
   // 供只注册一次的窗口事件 / Esc 监听读取最新的关闭处理函数
   const requestCloseRef = useRef<() => void>(() => {});
   // 启动欢迎弹窗：仅内存状态，每次启动弹出一次；关闭后本次运行内不再出现。
@@ -236,6 +248,11 @@ export default function App() {
     [tasks, activeId],
   );
   const totalPages = useMemo(() => tasks.reduce((n, t) => n + t.pages.length, 0), [tasks]);
+  // 供事件回调同步读取最新值：避免连续还原/撤销时用到过期闭包
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+  const recycleRef = useRef(recycleEntries);
+  recycleRef.current = recycleEntries;
 
   // 导入 / 切换任务后立即在后台预热当前任务的全部缩略图，
   // 不再等滚动挂载才请求；切走或移除任务时取消尚未开始的预热。
@@ -805,13 +822,20 @@ export default function App() {
     [activeTask, pushToast, t],
   );
 
-  /** 从当前任务移除一页（仅移出打包列表，不动磁盘文件）：同步移出所在话，提供撤销并恢复话归属。 */
+  /**
+   * 从当前任务移除一页（仅移出打包列表，不动磁盘文件）：同步移出所在话并写入回收站，
+   * 提示条提供撤销（撤销时同时清除对应回收站记录）。
+   */
   const handleRemovePage = useCallback(
     (index: number) => {
       if (!activeTask) return;
       const page = activeTask.pages[index];
       if (!page) return;
       const taskId = activeTask.id;
+      const taskIndex = Math.max(
+        0,
+        tasksRef.current.findIndex((t) => t.id === taskId),
+      );
       const fromChapterIndex = activeTask.chapters.findIndex((c) =>
         c.paths.includes(page.path),
       );
@@ -820,16 +844,32 @@ export default function App() {
       const nextChapters = removePathsFromChapters(activeTask.chapters, [page.path]);
       updateActive({ pages: nextPages, chapters: nextChapters });
 
+      // 写入回收站（同任务同路径去重）
+      const rbId = newRecycleId("page");
+      const nextRecycle = addPageDeletion(recycleRef.current, {
+        task: activeTask,
+        pageIndex: index,
+        taskIndex,
+        now: Date.now(),
+        id: rbId,
+      });
+      recycleRef.current = nextRecycle;
+      setRecycleEntries(nextRecycle);
+
       // 若该话因这页被删空而自动移除，提示条里说明
       const chapterGone =
         fromChapter !== null && !nextChapters.some((c) => c.id === fromChapter.id);
-      const hint = chapterGone && fromChapter
+      const chapterHint = chapterGone && fromChapter
         ? t("，「{{names}}」已无页面自动移除", { names: fromChapter.name })
         : "";
+      const hint = `${t("，已移入回收站")}${chapterHint}`;
 
       pushToast("ok", t("已移除「{{name}}」{{hint}}", { name: page.filename, hint }), {
         label: t("撤销"),
         onClick: () => {
+          const current = tasksRef.current;
+          const target = current.find((t) => t.id === taskId);
+          if (!target || target.pages.some((p) => p.path === page.path)) return;
           setTasks((prev) =>
             prev.map((t) => {
               if (t.id !== taskId || t.pages.some((p) => p.path === page.path)) return t;
@@ -860,6 +900,10 @@ export default function App() {
               return { ...t, pages: next, chapters };
             }),
           );
+          // 撤销成功：同步移除对应的回收站记录，避免重复项
+          const cleaned = removeRecycleEntries(recycleRef.current, [rbId]);
+          recycleRef.current = cleaned;
+          setRecycleEntries(cleaned);
         },
       });
     },
@@ -1010,16 +1054,153 @@ export default function App() {
     void applySort(sortState.key, dir);
   }, [sortState, setRawSort, applySort]);
 
+  /** 移除整本任务：写入回收站（保留完整快照），提示条可撤销；撤销时恢复原队列位置并清除回收站记录。 */
   const handleRemove = useCallback(
     (id: string) => {
+      const index = tasks.findIndex((t) => t.id === id);
+      const task = tasks[index];
+      if (!task) return;
+      const wasActive = id === activeId;
+      const rbId = newRecycleId("task");
+      const nextRecycle = addTaskDeletion(recycleRef.current, {
+        task,
+        taskIndex: index,
+        now: Date.now(),
+        id: rbId,
+      });
+      recycleRef.current = nextRecycle;
+      setRecycleEntries(nextRecycle);
       setTasks((prev) => prev.filter((t) => t.id !== id));
-      if (id === activeId) {
+      if (wasActive) {
         // 选中项被移除时切到剩余第一本（不在 setTasks 的更新函数内调用 setState）
         setActiveId(tasks.find((t) => t.id !== id)?.id ?? null);
       }
+      pushToast(
+        "ok",
+        t("已移除任务「{{name}}」，已移入回收站", {
+          name: task.title || t("未命名"),
+        }),
+        {
+          label: t("撤销"),
+          onClick: () => {
+            if (tasksRef.current.some((t) => t.id === id)) return;
+            setTasks((prev) => {
+              if (prev.some((t) => t.id === id)) return prev;
+              const at = Math.min(Math.max(0, index), prev.length);
+              return [...prev.slice(0, at), task, ...prev.slice(at)];
+            });
+            const cleaned = removeRecycleEntries(recycleRef.current, [rbId]);
+            recycleRef.current = cleaned;
+            setRecycleEntries(cleaned);
+            setActiveId(id);
+          },
+        },
+      );
     },
-    [activeId, tasks],
+    [activeId, tasks, pushToast, t],
   );
+
+  /** 还原回收站记录：插回原任务原位与原话；原任务不存在则按快照重建，并自动切到目标任务。 */
+  const handleRecycleRestore = useCallback(
+    (ids: string[]) => {
+      const curEntries = recycleRef.current;
+      const selected = curEntries.filter((e) => ids.includes(e.id));
+      if (selected.length === 0) return;
+      const result = restoreRecycleEntries(tasksRef.current, curEntries, ids);
+      if (result.removedEntryIds.length === 0) return;
+      const nextRecycle = removeRecycleEntries(curEntries, result.removedEntryIds);
+      tasksRef.current = result.tasks;
+      recycleRef.current = nextRecycle;
+      setTasks(result.tasks);
+      setRecycleEntries(nextRecycle);
+      if (result.targetTaskId) setActiveId(result.targetTaskId);
+
+      const affected =
+        result.tasks.find((t) => t.id === result.targetTaskId) ?? null;
+      const taskTitle = affected?.title || t("未命名");
+      const taskSelected = selected.filter((e) => e.kind === "task");
+      const pageSelected = selected.filter((e) => e.kind === "page");
+      const conflict = result.createdTasks.some((c) => c.reason === "conflict");
+      const recreated = result.createdTasks.some((c) => c.reason === "missing");
+      const skippedHint =
+        result.skippedExisting.length > 0
+          ? t("（{{n}} 页已在任务中，已跳过）", {
+              n: result.skippedExisting.length,
+            })
+          : "";
+
+      let text: string;
+      if (result.restoredTasks > 0) {
+        text = t("已还原任务「{{task}}」（{{n}} 页）", {
+          task: taskTitle,
+          n: result.restoredPages,
+        });
+        if (conflict) text += t("（同 id 任务已存在，已另建为独立任务）");
+        if (skippedHint) text += skippedHint;
+      } else if (result.restoredPages === 0) {
+        const name =
+          pageSelected[0]?.page.filename ||
+          taskSelected[0]?.task.title ||
+          taskTitle;
+        text = t("「{{name}}」已在任务「{{task}}」中，已从回收站清除", {
+          name,
+          task: taskTitle,
+        });
+      } else {
+        const name = pageSelected[0]?.page.filename || taskTitle;
+        if (result.restoredPages === 1) {
+          text = recreated
+            ? t("已还原「{{name}}」，并重建任务「{{task}}」", {
+                name,
+                task: taskTitle,
+              })
+            : t("已还原「{{name}}」到「{{task}}」", {
+                name,
+                task: taskTitle,
+              });
+        } else {
+          text = recreated
+            ? t("已还原 {{n}} 页，并重建任务「{{task}}」", {
+                n: result.restoredPages,
+                task: taskTitle,
+              })
+            : t("已还原 {{n}} 页到「{{task}}」", {
+                n: result.restoredPages,
+                task: taskTitle,
+              });
+        }
+        if (skippedHint) text += skippedHint;
+      }
+      pushToast("ok", text);
+    },
+    [pushToast, t],
+  );
+
+  /** 彻底删除回收站记录（仅清除记录，不动磁盘文件）。 */
+  const handleRecyclePurge = useCallback(
+    (ids: string[]) => {
+      const cur = recycleRef.current;
+      const next = removeRecycleEntries(cur, ids);
+      const removed = cur.length - next.length;
+      if (removed === 0) return;
+      recycleRef.current = next;
+      setRecycleEntries(next);
+      pushToast("ok", t("已彻底删除 {{n}} 项（未改动磁盘文件）", { n: removed }));
+    },
+    [pushToast, t],
+  );
+
+  /** 清空回收站（仅清除记录，不动磁盘文件）。 */
+  const handleRecycleClear = useCallback(() => {
+    const count = recycleRef.current.length;
+    if (count === 0) return;
+    recycleRef.current = [];
+    setRecycleEntries([]);
+    pushToast(
+      "ok",
+      t("已清空回收站（{{n}} 项），未改动磁盘文件", { n: count }),
+    );
+  }, [pushToast, t]);
 
   const updateOptions = useCallback(
     (patch: Partial<PackOptions>) => setOptions((prev) => ({ ...prev, ...patch })),
@@ -1418,6 +1599,8 @@ export default function App() {
           onScan={handleScan}
           onCreateTask={openCreateTask}
           onRemove={handleRemove}
+          recycleCount={recycleEntries.length}
+          onOpenRecycle={() => setRecycleOpen(true)}
         />
 
         <main className="main">
@@ -1515,6 +1698,16 @@ export default function App() {
           </button>
         )}
       </footer>
+
+      <RecycleBinDialog
+        open={recycleOpen}
+        entries={recycleEntries}
+        tasks={tasks}
+        onClose={() => setRecycleOpen(false)}
+        onRestore={handleRecycleRestore}
+        onPurge={handleRecyclePurge}
+        onClearAll={handleRecycleClear}
+      />
 
       <StartupUpdateDialog
         open={startupPromptVisible && !welcomeOpen}

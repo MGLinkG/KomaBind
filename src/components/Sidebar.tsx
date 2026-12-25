@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import type { ComicTask } from "@/types";
-import { CollapseIcon, ExpandIcon, PencilIcon, PlusIcon, ScanIcon } from "./Icons";
+import { CollapseIcon, ExpandIcon, PencilIcon, PlusIcon, ScanIcon, TrashIcon } from "./Icons";
 
 interface SidebarProps {
   tasks: ComicTask[];
@@ -14,6 +14,9 @@ interface SidebarProps {
   onScan: () => void;
   onCreateTask: () => void;
   onRemove: (id: string) => void;
+  /** 回收站记录数：底部入口的数量角标 */
+  recycleCount: number;
+  onOpenRecycle: () => void;
 }
 
 /** 左侧任务队列：可展开/收起，收起态为图标条；任务名支持行内重命名。 */
@@ -28,6 +31,8 @@ export default function Sidebar({
   onScan,
   onCreateTask,
   onRemove,
+  recycleCount,
+  onOpenRecycle,
 }: SidebarProps) {
   const tr = useT();
   const toggleLabel = collapsed ? tr("展开任务队列") : tr("收起任务队列");
@@ -215,6 +220,34 @@ export default function Sidebar({
           )}
         </div>
       )}
+
+      <div className="sidebar-foot">
+        <button
+          type="button"
+          className={`btn btn-ghost btn-sm sidebar-recycle${collapsed ? " rail-btn" : ""}`}
+          onClick={onOpenRecycle}
+          title={
+            recycleCount > 0
+              ? tr("回收站（{{n}} 项）", { n: recycleCount })
+              : tr("回收站")
+          }
+          aria-label={
+            recycleCount > 0
+              ? tr("回收站（{{n}} 项）", { n: recycleCount })
+              : tr("回收站")
+          }
+        >
+          <TrashIcon size={15} />
+          {!collapsed && (
+            <span className="sidebar-recycle-label">{tr("回收站")}</span>
+          )}
+          {recycleCount > 0 && (
+            <span className="recycle-badge" aria-hidden="true">
+              {recycleCount > 99 ? "99+" : recycleCount}
+            </span>
+          )}
+        </button>
+      </div>
     </aside>
   );
 }
