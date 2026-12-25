@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "koma-bind"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "image",
  "natord",

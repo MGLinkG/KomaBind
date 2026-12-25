@@ -14,7 +14,7 @@ interface WelcomeDialogProps {
 }
 
 /** 非 Tauri 环境（浏览器预览 / SSR）拿不到应用版本时的回退值。 */
-const VERSION_FALLBACK = "0.1.12";
+const VERSION_FALLBACK = "0.1.13";
 
 /** 对话框内可聚焦元素选择器：用于 Tab 焦点循环。 */
 const FOCUSABLE =
