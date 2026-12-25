@@ -97,6 +97,7 @@ import {
   sortChaptersByName,
   setChapterNumbering,
   survivingChapterNamesAfterCreate,
+  unassignedFileStem,
   type ChapterMoveTarget,
 } from "@/lib/chapters";
 import { hasNameConflict } from "@/lib/nameConflicts";
@@ -281,9 +282,12 @@ export default function App() {
   // 启动欢迎弹窗：仅内存状态，每次启动弹出一次；关闭后本次运行内不再出现。
   const [welcomeOpen, setWelcomeOpen] = useState(true);
   const updater = useAppUpdater();
-  // 按话导出前的未分组页确认弹窗（当前任务 / 批量打包）
+  // 按话导出前的确认弹窗：当前任务（全部话）/ 单话 / 批量打包
   const [exportDialog, setExportDialog] = useState<
-    { kind: "current" } | { kind: "batch" } | null
+    | { kind: "current" }
+    | { kind: "chapter"; chapterId: string }
+    | { kind: "batch" }
+    | null
   >(null);
   // 创建任务流程：来源选择弹窗 → 命名弹窗（含页数预览）
   const [createChooserOpen, setCreateChooserOpen] = useState(false);
@@ -316,10 +320,6 @@ export default function App() {
     false,
   );
   const chapterNoBookPrefix = rawChapterNoBookPrefix === true;
-  const toggleChapterNoBookPrefix = useCallback(
-    () => setChapterNoBookPrefix((prev) => !(prev === true)),
-    [setChapterNoBookPrefix],
-  );
   // 分话视图大图翻页范围（设置 → 更多选项），默认整本页序；首次启动提醒只展示一次
   const [rawChapterViewerScope, setRawChapterViewerScope] =
     usePersistentState<ChapterViewerScope>(
@@ -429,6 +429,27 @@ export default function App() {
   // 供启动恢复与事件回调读取最新 pushToast（不引入额外依赖）
   const pushToastRef = useRef(pushToast);
   pushToastRef.current = pushToast;
+
+  /**
+   * 切换按话导出「文件名不带书名」：写入持久化偏好并 toast 告知当前命名规则；
+   * 弹窗内勾选、工具条与各导出按钮旁的常驻开关共用这一入口。
+   */
+  const setChapterNoBookPrefixWithNotice = useCallback(
+    (next: boolean) => {
+      setChapterNoBookPrefix(next);
+      pushToast(
+        "ok",
+        next
+          ? t("已开启「文件名不带书名」：分话导出为「话名.cbz」，包内标题只保留话名")
+          : t("已关闭「文件名不带书名」：分话导出恢复为「书名-话名.cbz」"),
+      );
+    },
+    [pushToast, t, setChapterNoBookPrefix],
+  );
+  const toggleChapterNoBookPrefix = useCallback(
+    () => setChapterNoBookPrefixWithNotice(chapterNoBookPrefix !== true),
+    [setChapterNoBookPrefixWithNotice, chapterNoBookPrefix],
+  );
 
   // ---------- 命名重名检查 ----------
   /**
@@ -2081,8 +2102,8 @@ export default function App() {
 
   // ---------- 分话打包 ----------
   /**
-   * 导出单个话：构造虚拟任务（Title 与文件名默认「书名-话名」，开启「文件名不带书名」后
-   * 只用话名），弹出保存对话框后打包。
+   * 确认后实际导出单个话：构造虚拟任务（Title 与文件名默认「书名-话名」，开启「文件名不带书名」后
+   * 只用话名），弹出系统保存对话框后打包。
    */
   const exportChapterTask = useCallback(
     async (task: ComicTask, chapter: Chapter) => {
@@ -2181,10 +2202,20 @@ export default function App() {
           );
         },
       });
-      if (exportNow) void exportChapterTask(nextTask, saved);
+      if (exportNow) {
+        if (saved.paths.length === 0) {
+          pushToast(
+            "err",
+            t("「{{chapter}}」没有页面，无法导出", { chapter: savedDisplayName }),
+          );
+        } else {
+          // 与其它导出入口一致：先弹确认弹窗（可选不带书名、预览文件名）
+          setExportDialog({ kind: "chapter", chapterId: saved.id });
+        }
+      }
       return chapter.id;
     },
-    [activeTask, ensureUniqueName, exportChapterTask, pushToast, t],
+    [activeTask, ensureUniqueName, pushToast, t],
   );
 
   /**
@@ -2470,14 +2501,24 @@ export default function App() {
     [activeTask, updateActive, pushToast, t],
   );
 
+  /** 点击「导出本话」：先打开确认弹窗（可选「文件名不带书名」并预览文件名），确认后再选保存位置。 */
   const handleExportChapter = useCallback(
-    async (id: string) => {
-      if (!activeTask) return;
+    (id: string) => {
+      if (!activeTask || busy) return;
       const chapter = activeTask.chapters.find((c) => c.id === id);
       if (!chapter) return;
-      await exportChapterTask(activeTask, chapter);
+      if (pagesOfChapter(activeTask.pages, chapter).length === 0) {
+        pushToast(
+          "err",
+          t("「{{chapter}}」没有页面，无法导出", {
+            chapter: chapterDisplayName(activeTask.chapters, chapter),
+          }),
+        );
+        return;
+      }
+      setExportDialog({ kind: "chapter", chapterId: id });
     },
-    [activeTask, exportChapterTask],
+    [activeTask, busy, pushToast, t],
   );
 
   /** 按话导出全部（可选把未分组页另存；开启「文件名不带书名」后文件名与包内标题都只用话名）。 */
@@ -2534,7 +2575,10 @@ export default function App() {
     [options, chapterNoBookPrefix, pushToast, t],
   );
 
-  /** 统一入口：当前任务按话导出；有未分组页时先弹确认，避免静默漏页。 */
+  /**
+   * 统一入口：当前任务按话导出；无论是否有未分组页都先弹确认弹窗，
+   * 便于当场切换「文件名不带书名」、预览最终文件名并处理未分组页。
+   */
   const handleRequestExportAllChapters = useCallback(() => {
     if (!activeTask) return;
     if (!hasUsableChapters(activeTask.chapters)) {
@@ -2552,12 +2596,13 @@ export default function App() {
       );
       return;
     }
-    if (plan.unassignedPages > 0) {
-      setExportDialog({ kind: "current" });
-      return;
-    }
-    void exportAllChapters(activeTask, false);
-  }, [activeTask, exportAllChapters, pushToast, t]);
+    setExportDialog({ kind: "current" });
+  }, [activeTask, pushToast, t]);
+
+  // 切换任务时关闭仅属于旧任务的单话确认弹窗（其余弹窗沿用各自条件渲染）
+  useEffect(() => {
+    setExportDialog((d) => (d?.kind === "chapter" ? null : d));
+  }, [activeTaskId]);
 
   /** 底部主按钮：未分话（或仅有空话）整本打包；有可用分话按话导出。 */
   const handleFooterPrimary = useCallback(() => {
@@ -2574,6 +2619,44 @@ export default function App() {
     exportDialog?.kind === "current" && activeTask && hasUsableChapters(activeTask.chapters)
       ? planTaskExport(activeTask, false, !chapterNoBookPrefix)
       : null;
+  // 当前任务首个可导出话的最终文件名示例（与真实导出共用 chapterFileStem / unassignedFileStem）
+  const currentPreviewChapter =
+    activeTask?.chapters.find(
+      (c) => pagesOfChapter(activeTask.pages, c).length > 0,
+    ) ?? null;
+  const currentFilenamePreview =
+    activeTask && currentPreviewChapter
+      ? `${chapterFileStem(
+          activeTask.title,
+          chapterDisplayName(activeTask.chapters, currentPreviewChapter),
+          !chapterNoBookPrefix,
+        )}.cbz`
+      : "";
+  const currentExtraPreview =
+    activeTask && currentExportPlan && currentExportPlan.unassignedPages > 0
+      ? `${unassignedFileStem(activeTask.title, !chapterNoBookPrefix)}.cbz`
+      : undefined;
+  // 单话导出确认弹窗的实时信息（话被删除或为空时自动关闭）
+  const chapterExportInfo = useMemo(() => {
+    if (exportDialog?.kind !== "chapter" || !activeTask) return null;
+    const chapter = activeTask.chapters.find(
+      (c) => c.id === exportDialog.chapterId,
+    );
+    if (!chapter) return null;
+    const pages = pagesOfChapter(activeTask.pages, chapter).length;
+    if (pages === 0) return null;
+    const displayName = chapterDisplayName(activeTask.chapters, chapter);
+    return {
+      chapter,
+      displayName,
+      pages,
+      filename: `${chapterFileStem(
+        activeTask.title,
+        displayName,
+        !chapterNoBookPrefix,
+      )}.cbz`,
+    };
+  }, [exportDialog, activeTask, chapterNoBookPrefix]);
   const batchExportInfo = useMemo(() => {
     if (exportDialog?.kind !== "batch") return null;
     const valid = tasks.filter((t) => t.pages.length > 0);
@@ -2582,7 +2665,21 @@ export default function App() {
       (n, t) => n + planTaskExport(t, false, !chapterNoBookPrefix).unassignedPages,
       0,
     );
-    return { chapteredCount: chaptered.length, unassigned };
+    let filenamePreview = "";
+    for (const t of chaptered) {
+      const ch = t.chapters.find(
+        (c) => pagesOfChapter(t.pages, c).length > 0,
+      );
+      if (ch) {
+        filenamePreview = `${chapterFileStem(
+          t.title,
+          chapterDisplayName(t.chapters, ch),
+          !chapterNoBookPrefix,
+        )}.cbz`;
+        break;
+      }
+    }
+    return { chapteredCount: chaptered.length, unassigned, filenamePreview };
   }, [exportDialog, tasks, chapterNoBookPrefix]);
 
   const openExternal = useCallback(
@@ -2693,6 +2790,20 @@ export default function App() {
         {activeTask && hasUsableChapters(activeTask.chapters) ? (
           <>
             <button
+              type="button"
+              className={`btn btn-ghost btn-sm cv-no-book-btn${chapterNoBookPrefix ? " active" : ""}`}
+              onClick={toggleChapterNoBookPrefix}
+              aria-pressed={chapterNoBookPrefix}
+              disabled={busy}
+              title={
+                chapterNoBookPrefix
+                  ? t("当前分话导出不带书名前缀：文件名为「话名.cbz」，包内标题同为话名（未分组另存为「未分组.cbz」）；点击恢复带书名")
+                  : t("开启后分话导出不带书名前缀：直接以「话名.cbz」导出，包内标题与未分组另存也只保留话名")
+              }
+            >
+              {t("文件名不带书名")}
+            </button>
+            <button
               className="btn btn-ghost"
               onClick={handlePackCurrent}
               disabled={busy || activeTask.pages.length === 0}
@@ -2704,7 +2815,7 @@ export default function App() {
               className="btn btn-primary"
               onClick={handleFooterPrimary}
               disabled={busy || activeTask.pages.length === 0}
-              title={t("按话分别导出为 CBZ（如有未分组页会先确认）")}
+              title={t("按话分别导出为 CBZ（导出前确认文件名与未分组页）")}
             >
               {busy
                 ? t("处理中…")
@@ -2842,32 +2953,86 @@ export default function App() {
       {exportDialog?.kind === "current" && activeTask && currentExportPlan && (
         <ExportChapterDialog
           title={t("导出全部话")}
-          message={t(
-            "「{{title}}」已分 {{chapters}} 话，另有 {{pages}} 页未分组，按话导出时不会包含在这些话中。",
-            {
-              title: activeTask.title,
-              chapters: currentExportPlan.chapterCount,
-              pages: currentExportPlan.unassignedPages,
-            },
-          )}
-          hint={
-            chapterNoBookPrefix
+          message={
+            currentExportPlan.unassignedPages > 0
               ? t(
-                  "每话直接以话名输出为「话名.cbz」（不带书名）；也可将未分组页另存为「未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
+                  "「{{title}}」已分 {{chapters}} 话，另有 {{pages}} 页未分组，按话导出时不会包含在这些话中。",
+                  {
+                    title: activeTask.title,
+                    chapters: currentExportPlan.chapterCount,
+                    pages: currentExportPlan.unassignedPages,
+                  },
                 )
               : t(
-                  "每话输出为「书名-话名.cbz」；也可将未分组页另存为「{{stem}}-未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
-                  { stem: sanitizeFilename(activeTask.title) },
+                  "「{{title}}」已分 {{chapters}} 话，将按话分别导出（共 {{pages}} 页）。",
+                  {
+                    title: activeTask.title,
+                    chapters: currentExportPlan.chapterCount,
+                    pages: activeTask.pages.length,
+                  },
                 )
           }
-          onlyLabel={t("仅导出分话")}
-          includeLabel={t("未分组另存")}
+          hint={
+            currentExportPlan.unassignedPages > 0
+              ? chapterNoBookPrefix
+                ? t(
+                    "每话直接以话名输出为「话名.cbz」（不带书名）；也可将未分组页另存为「未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
+                  )
+                : t(
+                    "每话输出为「书名-话名.cbz」；也可将未分组页另存为「{{stem}}-未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
+                    { stem: sanitizeFilename(activeTask.title) },
+                  )
+              : chapterNoBookPrefix
+                ? t(
+                    "每话直接以话名输出为「话名.cbz」（不带书名），包内标题只保留话名。之后仍可用底部「整本打包」导出全部页面。",
+                  )
+                : t(
+                    "每话输出为「书名-话名.cbz」，包内标题同步保留书名。之后仍可用底部「整本打包」导出全部页面。",
+                  )
+          }
+          onlyLabel={
+            currentExportPlan.unassignedPages > 0
+              ? t("仅导出分话")
+              : t("导出全部话")
+          }
+          includeLabel={
+            currentExportPlan.unassignedPages > 0 ? t("未分组另存") : undefined
+          }
+          noBookPrefix={chapterNoBookPrefix}
+          onToggleNoBookPrefix={setChapterNoBookPrefixWithNotice}
+          filenamePreview={currentFilenamePreview}
+          extraPreview={currentExtraPreview}
           busy={busy}
           onCancel={() => setExportDialog(null)}
           onConfirm={(include) => {
             const task = activeTask;
             setExportDialog(null);
             void exportAllChapters(task, include);
+          }}
+        />
+      )}
+
+      {exportDialog?.kind === "chapter" && activeTask && chapterExportInfo && (
+        <ExportChapterDialog
+          title={t("导出本话")}
+          message={t("将导出「{{chapter}}」（共 {{pages}} 页）。", {
+            chapter: chapterExportInfo.displayName,
+            pages: chapterExportInfo.pages,
+          })}
+          hint={t(
+            "仅导出这一话的页面；其他话与未分组页不会包含在内。之后仍可用底部「整本打包」导出全部页面。",
+          )}
+          onlyLabel={t("导出本话")}
+          noBookPrefix={chapterNoBookPrefix}
+          onToggleNoBookPrefix={setChapterNoBookPrefixWithNotice}
+          filenamePreview={chapterExportInfo.filename}
+          busy={busy}
+          onCancel={() => setExportDialog(null)}
+          onConfirm={() => {
+            const task = activeTask;
+            const chapter = chapterExportInfo.chapter;
+            setExportDialog(null);
+            void exportChapterTask(task, chapter);
           }}
         />
       )}
@@ -2893,6 +3058,9 @@ export default function App() {
           }
           onlyLabel={t("忽略未分组页")}
           includeLabel={t("未分组页一并另存")}
+          noBookPrefix={chapterNoBookPrefix}
+          onToggleNoBookPrefix={setChapterNoBookPrefixWithNotice}
+          filenamePreview={batchExportInfo.filenamePreview}
           busy={busy}
           onCancel={() => setExportDialog(null)}
           onConfirm={(include) => {

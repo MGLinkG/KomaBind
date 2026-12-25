@@ -23,6 +23,8 @@ interface SettingsDrawerProps {
   onExportAllChapters: () => void;
   /** 分话导出文件名与包内标题是否不带书名前缀（影响说明文案） */
   chapterNoBookPrefix: boolean;
+  /** 切换分话导出「文件名不带书名」（与工具条/弹窗共享全局开关） */
+  onToggleChapterNoBookPrefix: () => void;
   /** 关闭抽屉并切到「分话」视图 */
   onManageChapters: () => void;
 }
@@ -43,6 +45,7 @@ export default function SettingsDrawer({
   onOptionsChange,
   onExportAllChapters,
   chapterNoBookPrefix,
+  onToggleChapterNoBookPrefix,
   onManageChapters,
 }: SettingsDrawerProps) {
   const t = useT();
@@ -210,9 +213,23 @@ export default function SettingsDrawer({
                     className="btn btn-tonal btn-sm"
                     onClick={onExportAllChapters}
                     disabled={busy}
-                    title={t("按话分别导出为 CBZ（如有未分组页会先确认）")}
+                    title={t("按话分别导出为 CBZ（导出前确认文件名与未分组页）")}
                   >
                     {t("导出全部话")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-ghost btn-sm cv-no-book-btn${chapterNoBookPrefix ? " active" : ""}`}
+                    onClick={onToggleChapterNoBookPrefix}
+                    disabled={busy}
+                    aria-pressed={chapterNoBookPrefix}
+                    title={
+                      chapterNoBookPrefix
+                        ? t("当前分话导出不带书名前缀：文件名为「话名.cbz」，包内标题同为话名（未分组另存为「未分组.cbz」）；点击恢复带书名")
+                        : t("开启后分话导出不带书名前缀：直接以「话名.cbz」导出，包内标题与未分组另存也只保留话名")
+                    }
+                  >
+                    {t("文件名不带书名")}
                   </button>
                   <button
                     type="button"

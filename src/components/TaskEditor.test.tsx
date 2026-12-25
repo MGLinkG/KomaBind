@@ -167,6 +167,13 @@ describe("分话导出不带书名前缀：编辑器接入", () => {
     expect(src).toContain("!noBookPrefix");
     expect(src).toContain('t("话名（导出文件为「话名.cbz」）")');
     expect(src).toContain('t("话名（导出文件为「书名-话名.cbz」）")');
+    // 打包信息抽屉也接入同一开关（工具条 + 每话头部 + 抽屉）
+    expect(
+      (src.match(/onToggleChapterNoBookPrefix=\{onToggleChapterNoBookPrefix\}/g) ?? [])
+        .length,
+    ).toBeGreaterThanOrEqual(2);
+    // 2 个话头部 + 工具条 + 抽屉各 1 个「文件名不带书名」按钮
+    expect((onHtml.match(/>文件名不带书名<\/button>/g) ?? []).length).toBe(4);
   });
 
   it("英文界面开关文案与命名弹窗说明无中文残留", () => {

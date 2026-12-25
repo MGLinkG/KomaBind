@@ -647,7 +647,9 @@ describe("分话视图：话收起/展开与文件名不带书名", () => {
     expect(src).toContain("const [collapsedChapters, setCollapsedChapters]");
     expect(src).toContain("collapsed={collapsedChapters.has(chapter.id)}");
     expect(src).toContain("onToggleCollapsed={() => toggleChapterCollapsed(chapter.id)}");
-    expect(src).toContain("const toggleAllCollapsed = () => {");
+    expect(src).toContain(
+      "const toggleAllCollapsed = () => applyAllCollapsed(!allCollapsed);",
+    );
     expect(src).toContain("allCollapsed ? t(\"全部展开\") : t(\"全部收起\")");
     expect(src).toContain("{collapsed ? null : groupPages.length === 0 ? (");
     expect(src).toContain("collapsed && selectedInGroup > 0 && (");
@@ -658,6 +660,45 @@ describe("分话视图：话收起/展开与文件名不带书名", () => {
     expect(src).toContain("data-chapter-id={chapter.id}");
   });
 
+  it("源码接入：话头部与空白右键菜单均提供「全部收起 / 全部展开」并共用禁用态", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain(
+      "chapterCollapseAvailability(chapters, collapsedChapters)",
+    );
+    expect(src).toContain("const collapseMenuItems = (");
+    expect(src).toContain("disabled={busy || selecting || !canCollapseAll}");
+    expect(src).toContain("disabled={busy || selecting || !canExpandAll}");
+    expect(src).toContain("applyAllCollapsed(true)");
+    expect(src).toContain("applyAllCollapsed(false)");
+    expect(src).toContain('title={t("收起全部话的缩略图，只保留话头部")}');
+    expect(src).toContain('title={t("展开全部话的缩略图")}');
+    // 话操作菜单与空白菜单两处均挂载共享选项
+    expect(src.match(/\{collapseMenuItems\}/g)?.length).toBe(2);
+    expect(src).toContain("const CONTEXT_MENU_HEIGHT_CHAPTER = 280;");
+    expect(src).toContain("const CONTEXT_MENU_HEIGHT_BLANK = 140;");
+  });
+
+  it("话头部「导出本话」旁也提供「文件名不带书名」开关并同步激活态", () => {
+    const chapters: Chapter[] = [
+      { id: "ch1", name: "第一话", paths: ["/comic/001.jpg"] },
+      { id: "ch2", name: "第二话", paths: ["/comic/002.jpg"] },
+    ];
+    const off = render(makeTask(chapters));
+    // 工具条 1 个 + 每话头部各 1 个
+    expect((off.match(/>文件名不带书名<\/button>/g) ?? []).length).toBe(3);
+    expect((off.match(/aria-pressed="false"/g) ?? []).length).toBe(3);
+    expect(off).toContain("cv-no-book-btn cg-no-book-btn");
+    expect(off).toContain('title="导出为「测试漫画-第一话.cbz」"');
+
+    const on = render(makeTask(chapters), { chapterNoBookPrefix: true });
+    // 话头部开关同步高亮激活态
+    expect((on.match(/cv-no-book-btn cg-no-book-btn active/g) ?? []).length).toBe(2);
+    // 工具条开关同样保持激活
+    expect((on.match(/class="[^"]*cv-no-book-btn active"/g) ?? []).length).toBe(1);
+    expect((on.match(/aria-pressed="true"/g) ?? []).length).toBe(3);
+    expect(on).toContain('title="导出为「第一话.cbz」"');
+  });
+
   it("源码接入：分话工具条开关与导出标题去前缀", () => {
     const src = Object.values(chapterViewSource)[0] ?? "";
     expect(src).toContain('aria-pressed={chapterNoBookPrefix}');
@@ -665,6 +706,11 @@ describe("分话视图：话收起/展开与文件名不带书名", () => {
     expect(src).toContain("noBookPrefix ? displayName : `${task.title}-${displayName}`");
     expect(src).toContain("每话导出为「书名-话名.cbz」");
     expect(src).toContain("每话导出为「话名.cbz」（不带书名前缀）");
+    // 话头部常驻开关共用同一全局状态与回调
+    expect(src).toContain("onToggleNoBookPrefix={onToggleChapterNoBookPrefix}");
+    expect(src).toContain("onClick={onToggleNoBookPrefix}");
+    expect(src).toContain('aria-pressed={noBookPrefix}');
+    expect(src).toContain("cv-no-book-btn cg-no-book-btn");
   });
 
   it("英文界面：收起与不带书名文案已本地化且无中文残留", () => {
@@ -680,6 +726,10 @@ describe("分话视图：话收起/展开与文件名不带书名", () => {
     const text = html.replaceAll("ChapOne", "").replaceAll("001.jpg", "");
     expect(text).not.toMatch(/[\u4e00-\u9fff]/);
     expect(translate("全部收起")).toBe("Collapse all");
+    expect(translate("全部展开")).toBe("Expand all");
+    expect(translate("收起全部话的缩略图，只保留话头部")).toBe(
+      "Collapse thumbnails of all chapters, keeping only chapter headers",
+    );
     expect(translate("展开话内容")).toBe("Expand chapter content");
     expect(translate("文件名不带书名")).toBe("Omit book title in file name");
     expect(translate("话名（导出文件为「话名.cbz」）")).toBe(

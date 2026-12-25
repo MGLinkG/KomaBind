@@ -54,6 +54,10 @@ import {
 } from "@/lib/chapterMenu";
 import { splitFilename } from "@/lib/filename";
 import {
+  chapterCollapseAvailability,
+  setAllChaptersCollapsed,
+} from "@/lib/chapterCollapse";
+import {
   nextChapterSelection,
   toggleChapterGroupSelection,
 } from "@/lib/chapterSelection";
@@ -84,9 +88,10 @@ export const DRAG_OVERLAY_STYLE = { pointerEvents: "none" } as const;
 /** 右键菜单尺寸估算（用于视口边缘避让） */
 const CONTEXT_MENU_WIDTH = 264;
 const CONTEXT_MENU_HEIGHT_PAGE = 184;
-/** 话操作菜单高度估算（含上移/下移、序号前缀开关与合并话） */
-const CONTEXT_MENU_HEIGHT_CHAPTER = 198;
-const CONTEXT_MENU_HEIGHT_BLANK = 56;
+/** 话操作菜单高度估算（含上移/下移、序号前缀开关、合并话与全部收起/展开） */
+const CONTEXT_MENU_HEIGHT_CHAPTER = 280;
+/** 空白菜单高度估算（含新建空话与全部收起/展开） */
+const CONTEXT_MENU_HEIGHT_BLANK = 140;
 /** 菜单与视口边缘的最小距离 */
 const CONTEXT_MENU_MARGIN = 8;
 /** 子菜单宽度估算（用于判断左右展开与横向避让） */
@@ -484,6 +489,7 @@ function ChapterGroup({
   onRenameChapter,
   onRemoveChapter,
   onExportChapter,
+  onToggleNoBookPrefix,
   autoRename,
   onAutoRenameConsumed,
 }: {
@@ -508,6 +514,8 @@ function ChapterGroup({
   onToggleCollapsed: () => void;
   /** 分话导出文件名与包内标题是否不带书名前缀 */
   noBookPrefix: boolean;
+  /** 切换「文件名不带书名」（与工具条/弹窗共享全局开关） */
+  onToggleNoBookPrefix: () => void;
   onSelect: (path: string, shiftKey: boolean, exclusiveKey: boolean) => void;
   /** 按话全选 / 取消本话已选页面 */
   onToggleGroupSelection: (paths: string[], shouldSelect: boolean) => void;
@@ -745,6 +753,21 @@ function ChapterGroup({
           </span>
         )}
         <span className="cg-spacer" />
+        <button
+          type="button"
+          className={`btn btn-ghost btn-sm cv-no-book-btn cg-no-book-btn${noBookPrefix ? " active" : ""}`}
+          onClick={onToggleNoBookPrefix}
+          disabled={busy}
+          aria-pressed={noBookPrefix}
+          aria-label={t("文件名不带书名")}
+          title={
+            noBookPrefix
+              ? t("当前分话导出不带书名前缀：文件名为「话名.cbz」，包内标题同为话名（未分组另存为「未分组.cbz」）；点击恢复带书名")
+              : t("开启后分话导出不带书名前缀：直接以「话名.cbz」导出，包内标题与未分组另存也只保留话名")
+          }
+        >
+          {t("文件名不带书名")}
+        </button>
         <button
           type="button"
           className="btn btn-tonal btn-sm"
@@ -2075,13 +2098,19 @@ export default function ChapterView({
       return next;
     });
   }, []);
-  const allCollapsed =
-    chapters.length > 0 && chapters.every((c) => collapsedChapters.has(c.id));
-  const toggleAllCollapsed = () => {
-    setCollapsedChapters(
-      allCollapsed ? new Set() : new Set(chapters.map((c) => c.id)),
-    );
-  };
+  const { allCollapsed, canCollapseAll, canExpandAll } = useMemo(
+    () => chapterCollapseAvailability(chapters, collapsedChapters),
+    [chapters, collapsedChapters],
+  );
+  const applyAllCollapsed = useCallback(
+    (shouldCollapse: boolean) => {
+      setCollapsedChapters((prev) =>
+        setAllChaptersCollapsed(chapters, prev, shouldCollapse),
+      );
+    },
+    [chapters],
+  );
+  const toggleAllCollapsed = () => applyAllCollapsed(!allCollapsed);
 
   // 悬停在某个页缩略图上时的插入位置提示（同组排序 / 跨组前后）
   const overThumb = useMemo(() => {
@@ -2112,6 +2141,47 @@ export default function ChapterView({
     "--cg-font": `${10.5 * zoomScale}px`,
     "--cg-act-size": `${24 * zoomScale}px`,
   };
+
+  /** 话头部与空白右键菜单共用的「全部收起 / 全部展开」选项，禁用态与工具条共用同一状态 */
+  const collapseMenuItems = (
+    <>
+      <div className="ctx-menu-sep" role="separator" />
+      <button
+        type="button"
+        role="menuitem"
+        className="ctx-menu-item"
+        disabled={busy || selecting || !canCollapseAll}
+        title={t("收起全部话的缩略图，只保留话头部")}
+        onClick={() => {
+          closeMenu();
+          applyAllCollapsed(true);
+        }}
+        onKeyDown={handleMenuItemKeyDown}
+      >
+        <span className="ctx-menu-glyph" aria-hidden="true">
+          −
+        </span>
+        <span>{t("全部收起")}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="ctx-menu-item"
+        disabled={busy || selecting || !canExpandAll}
+        title={t("展开全部话的缩略图")}
+        onClick={() => {
+          closeMenu();
+          applyAllCollapsed(false);
+        }}
+        onKeyDown={handleMenuItemKeyDown}
+      >
+        <span className="ctx-menu-glyph" aria-hidden="true">
+          +
+        </span>
+        <span>{t("全部展开")}</span>
+      </button>
+    </>
+  );
 
   return (
     <div className="chapter-view" style={zoomStyle}>
@@ -2270,6 +2340,7 @@ export default function ChapterView({
                 collapsed={collapsedChapters.has(chapter.id)}
                 onToggleCollapsed={() => toggleChapterCollapsed(chapter.id)}
                 noBookPrefix={chapterNoBookPrefix}
+                onToggleNoBookPrefix={onToggleChapterNoBookPrefix}
                 onSelect={handleThumbSelect}
                 onToggleGroupSelection={handleToggleGroupSelection}
                 shouldIgnoreClick={shouldIgnoreClick}
@@ -2589,22 +2660,26 @@ export default function ChapterView({
                     </span>
                     <span>{t("合并话…")}</span>
                   </button>
+                  {collapseMenuItems}
                 </>
               ) : (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="ctx-menu-item"
-                  disabled={busy || selecting}
-                  onClick={() => {
-                    closeMenu();
-                    onCreateEmptyChapter();
-                  }}
-                  onKeyDown={handleMenuItemKeyDown}
-                >
-                  <PlusIcon size={13} />
-                  <span>{t("新建空话")}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ctx-menu-item"
+                    disabled={busy || selecting}
+                    onClick={() => {
+                      closeMenu();
+                      onCreateEmptyChapter();
+                    }}
+                    onKeyDown={handleMenuItemKeyDown}
+                  >
+                    <PlusIcon size={13} />
+                    <span>{t("新建空话")}</span>
+                  </button>
+                  {collapseMenuItems}
+                </>
               )}
             </div>,
             document.body,

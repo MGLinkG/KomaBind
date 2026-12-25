@@ -922,6 +922,7 @@ export default function TaskEditor({
         onOptionsChange={onOptionsChange}
         onExportAllChapters={onExportAllChapters}
         chapterNoBookPrefix={chapterNoBookPrefix}
+        onToggleChapterNoBookPrefix={onToggleChapterNoBookPrefix}
         onManageChapters={() => {
           setDrawerOpen(false);
           onViewModeChange("chapters");

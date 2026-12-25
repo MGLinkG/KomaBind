@@ -530,8 +530,8 @@ export const en = {
   "整本打包": "Pack whole book",
   "忽略分话，把当前任务的全部页面整本打包为一个 CBZ":
     "Ignore chapters and pack all pages of this task as one CBZ",
-  "按话分别导出为 CBZ（如有未分组页会先确认）":
-    "Export each chapter as a CBZ (unassigned pages will be confirmed first)",
+  "按话分别导出为 CBZ（导出前确认文件名与未分组页）":
+    "Export chapters as CBZ (confirm file names and unassigned pages before export)",
   "导出全部话（{{n}} 话）": "Export all chapters ({{n}})",
   "打包当前为 CBZ": "Pack current as CBZ",
   "「{{title}}」已分 {{chapters}} 话，另有 {{pages}} 页未分组，按话导出时不会包含在这些话中。":
@@ -988,4 +988,16 @@ export const en = {
   "尚未分话。在页序区点击「选择分话」，勾选页面后可打包为 1 话；之后每话导出为「话名.cbz」（不带书名前缀）。": "No chapters yet. Click \"Select chapters\" in the page view to select pages and pack them as 1 chapter; afterwards each chapter exports as \"ChapterName.cbz\" (without the book-title prefix).",
   "话名（导出文件为「话名.cbz」）": "Chapter name (exported file is \"ChapterName.cbz\")",
   "读取输出目录失败：{{err}}": "Failed to read output folder: {{err}}",
+  // ===== 导出确认弹窗：文件名不带书名与单话确认 =====
+  "最终文件名示例": "Example final file name",
+  "已开启：文件名与包内标题只保留话名，如「话名.cbz」。": "On: file names and the title inside the CBZ keep only the chapter name, e.g. \"ChapterName.cbz\".",
+  "未开启：文件名与包内标题保留书名，如「书名-话名.cbz」。": "Off: file names and the title inside the CBZ keep the book title, e.g. \"BookTitle-ChapterName.cbz\".",
+  "切换后立即更新；仅影响按话导出，整本打包不受影响。": "Updates immediately after switching; only affects per-chapter exports, whole-book packing is unaffected.",
+  "已开启「文件名不带书名」：分话导出为「话名.cbz」，包内标题只保留话名": "Enabled \"Omit book title in file name\": chapter exports are named \"ChapterName.cbz\" and the CBZ title keeps only the chapter name",
+  "已关闭「文件名不带书名」：分话导出恢复为「书名-话名.cbz」": "Disabled \"Omit book title in file name\": chapter exports return to \"BookTitle-ChapterName.cbz\"",
+  "将导出「{{chapter}}」（共 {{pages}} 页）。": "Will export \"{{chapter}}\" ({{pages}} pages).",
+  "仅导出这一话的页面；其他话与未分组页不会包含在内。之后仍可用底部「整本打包」导出全部页面。": "Only this chapter's pages are exported; other chapters and unassigned pages are not included. You can still use the bottom \"Pack whole book\" button to export all pages later.",
+  "「{{title}}」已分 {{chapters}} 话，将按话分别导出（共 {{pages}} 页）。": "For \"{{title}}\", {{chapters}} chapters will each be exported ({{pages}} pages in total).",
+  "每话直接以话名输出为「话名.cbz」（不带书名），包内标题只保留话名。之后仍可用底部「整本打包」导出全部页面。": "Each chapter is exported directly as \"ChapterName.cbz\" (no book title), and the CBZ title keeps only the chapter name. The bottom \"Pack whole book\" button can still export all pages.",
+  "每话输出为「书名-话名.cbz」，包内标题同步保留书名。之后仍可用底部「整本打包」导出全部页面。": "Each chapter is exported as \"BookTitle-ChapterName.cbz\", and the CBZ title keeps the book title as well. The bottom \"Pack whole book\" button can still export all pages.",
 };
