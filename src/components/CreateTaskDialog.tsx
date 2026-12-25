@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
+import { ArchiveIcon } from "./Icons";
 
 /** 命名弹窗所需的预览信息（由已扫描的页面与默认名推导）。 */
 export interface CreatePreview {
@@ -16,14 +17,17 @@ interface SourceDialogProps {
   onClose: () => void;
   onPickFolder: () => void;
   onPickImages: () => void;
+  /** 导入 CBZ 漫画包（多选，每本一个任务） */
+  onPickCbz: () => void;
 }
 
-/** 创建任务第 1 步：居中弹窗二选一（选择文件夹 / 选择图片）。 */
+/** 创建任务第 1 步：居中弹窗三选一（选择文件夹 / 选择图片 / 导入 CBZ 漫画包）。 */
 export function CreateSourceDialog({
   open,
   onClose,
   onPickFolder,
   onPickImages,
+  onPickCbz,
 }: SourceDialogProps) {
   const tr = useT();
   const firstRef = useRef<HTMLButtonElement>(null);
@@ -124,6 +128,20 @@ export function CreateSourceDialog({
                 <span className="co-title">{tr("选择图片")}</span>
                 <span className="co-desc">
                   {tr("可多选图片文件，按自然排序合并；默认任务名取第一张图片的名称")}
+                </span>
+              </span>
+            </button>
+
+            <button className="create-option" onClick={onPickCbz}>
+              <span className="co-icon" aria-hidden="true">
+                <ArchiveIcon size={18} />
+              </span>
+              <span className="co-text">
+                <span className="co-title">{tr("导入 CBZ 漫画包")}</span>
+                <span className="co-desc">
+                  {tr(
+                    "可多选 .cbz 文件，每个 CBZ 导入为一个任务；可按包内子文件夹建话，并回填 ComicInfo 元数据",
+                  )}
                 </span>
               </span>
             </button>

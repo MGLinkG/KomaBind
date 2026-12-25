@@ -615,3 +615,95 @@ describe("回收站：id 生成", () => {
     expect(a).not.toBe(b);
   });
 });
+
+describe("回收站：序号前缀展示与还原", () => {
+  it("原话仍在时按当前顺序显示带前缀话名；原话已删则按快照位置显示", () => {
+    const task = makeTask({
+      chapters: [
+        { id: "c1", name: "女仆", paths: [page(1).path], numbered: true },
+        { id: "c2", name: "第二话", paths: [page(2).path], numbered: true },
+      ],
+    });
+    const liveGroup = groupRecycleEntries(
+      [
+        pageEntry({
+          id: "a",
+          chapter: { id: "c1", name: "旧名", index: 0, numbered: true },
+          task: metaOf(task),
+        }),
+      ],
+      [task],
+    )[0];
+    expect(liveGroup.sections[0].name).toBe("1. 女仆");
+
+    const snapEntries: RecycleEntry[] = [
+      pageEntry({
+        id: "b",
+        index: 1,
+        chapter: { id: "c1", name: "女仆", index: 0, numbered: true },
+        task: metaOf(task),
+      }),
+      pageEntry({
+        id: "c",
+        index: 2,
+        chapter: { id: "c2", name: "第二话", index: 1, numbered: true },
+        task: metaOf(task),
+      }),
+    ];
+    const snapGroup = groupRecycleEntries(snapEntries, [])[0];
+    expect(snapGroup.sections.map((s) => s.name)).toEqual(["1. 女仆", "2. 第二话"]);
+
+    // 未启用前缀时按原名展示
+    const plainGroup = groupRecycleEntries(
+      [
+        pageEntry({
+          id: "d",
+          index: 1,
+          chapter: { id: "c1", name: "女仆", index: 0 },
+          task: metaOf(task),
+        }),
+      ],
+      [],
+    )[0];
+    expect(plainGroup.sections[0].name).toBe("女仆");
+  });
+
+  it("删除单页时记录原话编号状态，还原重建的话按当前任务编号状态继承前缀", () => {
+    const task = makeTask({
+      chapters: [
+        { id: "c1", name: "女仆", paths: [page(1).path], numbered: true },
+        { id: "c2", name: "第二话", paths: [page(2).path], numbered: true },
+      ],
+    });
+    const entries = addPageDeletion([], {
+      task,
+      pageIndex: 1,
+      taskIndex: 0,
+      now: 1,
+      id: "e1",
+    });
+    const entry = entries[0] as RecyclePageEntry;
+    expect(entry.chapter).toEqual({
+      id: "c2",
+      name: "第二话",
+      index: 1,
+      numbered: true,
+    });
+
+    const current = makeTask({
+      pages: [page(1), page(3), page(4)],
+      chapters: [{ id: "c1", name: "女仆", paths: [page(1).path], numbered: true }],
+    });
+    const restored = restoreRecycleEntries([current], entries, ["e1"]).tasks[0];
+    expect(restored.chapters.map((c) => c.name)).toEqual(["女仆", "第二话"]);
+    expect(restored.chapters[1].numbered).toBe(true);
+
+    // 当前任务已移除前缀：重建的话不带编号标记
+    const plainCurrent = makeTask({
+      pages: [page(1), page(3), page(4)],
+      chapters: [{ id: "c1", name: "女仆", paths: [page(1).path] }],
+    });
+    const restoredPlain = restoreRecycleEntries([plainCurrent], entries, ["e1"]).tasks[0];
+    expect(restoredPlain.chapters[1].numbered).toBeUndefined();
+  });
+});

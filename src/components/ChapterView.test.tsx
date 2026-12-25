@@ -45,6 +45,7 @@ function render(
       onMovePages={noop}
       onReorderPages={noop}
       onReorderChapters={noop}
+      onSetChapterNumbering={noop}
       onRemovePage={noop}
       onRenamePage={noop}
       onCropPage={noop}
@@ -57,6 +58,7 @@ function render(
       onRemoveChapter={noop}
       onExportChapter={noop}
       onExportAllChapters={noop}
+      onMergeChapters={noop}
       onStartSelect={noop}
     />,
   );
@@ -153,6 +155,14 @@ describe("分话视图：右键图片添加到已有话", () => {
     expect(src).toContain("onExitSelectMode();");
   });
 
+  it("右键菜单滚动收起会忽略菜单内部滚动，避免「添加到话」子菜单滚动时消失", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain("shouldDismissMenuOnScroll(e.target)");
+    expect(src).toContain('window.addEventListener("scroll", onScroll, true)');
+    expect(src).toContain('window.removeEventListener("scroll", onScroll, true)');
+    expect(src).not.toContain('window.addEventListener("scroll", onDismiss, true)');
+  });
+
   it("英文界面右键菜单新增文案已本地化", () => {
     setLanguagePref("en");
     expect(translate("添加到话")).toBe("Add to chapter");
@@ -246,5 +256,80 @@ describe("分话视图：话排序与右键统一批量范围", () => {
     expect(
       translate("已调整话顺序，并自动重命名 {{n}} 个默认话", { n: 2 }),
     ).toBe("Chapter order updated and 2 default chapter name(s) auto-renamed");
+    expect(translate("添加序号前缀")).toBe("Add number prefixes");
+    expect(translate("移除序号前缀")).toBe("Remove number prefixes");
+    expect(translate("已移除 {{n}} 个话的序号前缀", { n: 2 })).toBe(
+      "Removed number prefixes from 2 chapters",
+    );
+    expect(translate("已按排序为 {{n}} 个话添加序号前缀", { n: 3 })).toBe(
+      "Added number prefixes to 3 chapters in the current order",
+    );
+  });
+});
+
+describe("分话视图：序号前缀展示与入口", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  const numberedTask = () =>
+    makeTask([
+      { id: "c1", name: "女仆", paths: ["/comic/001.jpg"], numbered: true },
+      { id: "c2", name: "第二话", paths: ["/comic/002.jpg"], autoName: true, numbered: true },
+      { id: "c3", name: "空话", paths: [], numbered: true },
+    ]);
+
+  it("启用后工具条显示移除按钮，话名按当前顺序显示「1. 原名」", () => {
+    const html = render(numberedTask());
+    expect(html).toContain("移除序号前缀");
+    expect(html).not.toContain(">添加序号前缀<");
+    expect(html).toContain("1. 女仆");
+    expect(html).toContain("2. 第二话");
+    expect(html).toContain("3. 空话");
+    expect(html).toContain('title="1. 女仆"');
+    expect(html).toContain("话：1. 女仆");
+    // 重命名编辑框仍使用原名
+    expect(html).not.toContain("1. 空话");
+  });
+
+  it("未启用时工具条显示添加按钮，话名保持原名", () => {
+    const html = render(
+      makeTask([
+        { id: "c1", name: "女仆", paths: ["/comic/001.jpg"] },
+        { id: "c2", name: "第二话", paths: ["/comic/002.jpg"] },
+      ]),
+    );
+    expect(html).toContain("添加序号前缀");
+    expect(html).not.toContain("移除序号前缀");
+    expect(html).not.toContain("1. 女仆");
+    expect(html).toContain("女仆");
+  });
+
+  it("无分话时禁用序号前缀按钮；选择模式下不显示工具条按钮", () => {
+    const empty = render(makeTask());
+    expect(empty).toMatch(
+      /<button[^>]*disabled=""[^>]*title="按当前排序为全部话添加[^"]*"[^>]*>添加序号前缀<\/button>/,
+    );
+    const selecting = render(numberedTask(), {
+      selectMode: true,
+      selectedPaths: new Set(["/comic/001.jpg"]),
+    });
+    expect(selecting).not.toContain("移除序号前缀");
+  });
+
+  it("工具条与话头部右键菜单均接入全部话添加/移除序号前缀", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain("hasChapterNumbering(chapters)");
+    expect(src).toContain("onSetChapterNumbering(!numberingEnabled)");
+    expect(src).toContain(
+      '{numberingEnabled ? t("移除序号前缀") : t("添加序号前缀")}',
+    );
+    expect(src).toContain('t("移除全部话的序号前缀，原话名不变")');
+    expect(src).toContain(
+      't("按当前排序为全部话添加「1. 原名」前缀，原话名不变")',
+    );
+    // 话名展示统一使用带前缀展示名
+    expect(src).toContain("displayName={chapterDisplayName(chapters, chapter)}");
+    expect(src).toContain("name={chapterDisplayName(chapters, draggingChapter)}");
   });
 });

@@ -66,6 +66,8 @@ export function planAppendImages(
         name: defaultChapterName(acc),
         paths,
         autoName: true,
+        // 当前任务已启用序号前缀时，新建的话同样继承编号
+        ...(acc.some((c) => c.numbered) ? { numbered: true } : {}),
       };
       acc = [...acc, chapter];
       createdChapters += 1;

@@ -1,4 +1,5 @@
 import type { Chapter, ComicTask, PageImage, ReadingDirection } from "@/types";
+import { chapterDisplayName, withChapterNumberPrefix } from "./chapters";
 
 /** 页面被移除时的原任务元数据快照：原任务不存在时用于按原设置重建任务。 */
 export interface RecycleTaskMeta {
@@ -9,6 +10,8 @@ export interface RecycleTaskMeta {
   volume: string;
   readingDirection: ReadingDirection;
   sourceDir: string | null;
+  /** 从 CBZ 导入时的原 CBZ 路径（重建时保留「覆盖原 CBZ」能力） */
+  sourceCbz?: string;
   /** 删除时该任务在任务队列中的位置（重建时尽量回到原位置） */
   taskIndex: number;
 }
@@ -19,7 +22,9 @@ export interface RecycleChapterRef {
   name: string;
   /** 是否为系统默认名（重建原话时保留自动命名标记） */
   autoName?: boolean;
-  /** 删除时该话在任务分话列表中的位置（重建时尽量回到原位置） */
+  /** 删除时是否启用序号前缀（原话已不存在时用于回收站展示名） */
+  numbered?: boolean;
+  /** 删除时该话在任务分话列表中的位置（重建时尽量回到原位置，也用于展示序号前缀） */
   index: number;
 }
 
@@ -71,6 +76,7 @@ function taskMetaOf(task: ComicTask, taskIndex: number): RecycleTaskMeta {
     volume: task.volume,
     readingDirection: task.readingDirection,
     sourceDir: task.sourceDir,
+    ...(task.sourceCbz ? { sourceCbz: task.sourceCbz } : {}),
     taskIndex,
   };
 }
@@ -115,6 +121,7 @@ export function addPageDeletion(
           id: task.chapters[chapterIndex].id,
           name: task.chapters[chapterIndex].name,
           ...(task.chapters[chapterIndex].autoName ? { autoName: true } : {}),
+          ...(task.chapters[chapterIndex].numbered ? { numbered: true } : {}),
           index: chapterIndex,
         }
       : null;
@@ -261,7 +268,13 @@ function sectionNameOf(
 ): string | null {
   if (!entry.chapter) return null;
   const live = liveTask?.chapters.find((c) => c.id === entry.chapter!.id);
-  return live?.name || entry.chapter.name;
+  if (live && liveTask) return chapterDisplayName(liveTask.chapters, live);
+  // 原话已不存在：按删除时的位置与编号状态还原展示名
+  return withChapterNumberPrefix(
+    entry.chapter.index,
+    entry.chapter.name,
+    entry.chapter.numbered,
+  );
 }
 
 /**
@@ -398,6 +411,7 @@ function taskFromMeta(meta: RecycleTaskMeta): ComicTask {
     volume: meta.volume,
     readingDirection: meta.readingDirection,
     sourceDir: meta.sourceDir,
+    ...(meta.sourceCbz ? { sourceCbz: meta.sourceCbz } : {}),
     pages: [],
     chapters: [],
   };
@@ -442,6 +456,8 @@ function attachPageToChapter(
     name: snap.name,
     paths: [page.path],
     ...(snap.autoName ? { autoName: true } : {}),
+    // 还原时按当前任务的编号状态继承前缀，避免已移除前缀后又单独出现带前缀的话
+    ...(chapters.some((c) => c.numbered) ? { numbered: true } : {}),
   };
   const at = Math.min(Math.max(0, snap.index), chapters.length);
   return [...chapters.slice(0, at), created, ...chapters.slice(at)];

@@ -9,7 +9,7 @@ import { RENDER_LIMIT_OPTIONS } from "@/lib/renderLimit";
 import {
   downloadPercent,
   formatDownloadProgress,
-  isWindowsPlatform,
+  isUpdateInProgressStatus,
   type UpdateState,
 } from "@/lib/updater";
 import {
@@ -61,10 +61,19 @@ interface SettingsModalProps {
   /** 应用内更新状态与操作（由 App 层的 useAppUpdater 提供）。 */
   updateState: UpdateState;
   onCheckUpdate: () => void;
+  /** 下载并校验更新包（不退出，完成后可继续处理任务）。 */
+  onDownloadUpdate: () => void;
+  /** 安装已下载的更新并重启。 */
   onInstallUpdate: () => void;
   onRelaunch: () => void;
-  /** 当前任务数：重启会丢失未导出的任务，重启前用于确认提示。 */
+  /** 当前任务数：更新重启前提示会自动保存并恢复。 */
   taskCount: number;
+  /** 任务工作区自动保存（整份工作区快照存到本机应用数据目录）。 */
+  workspaceAutoSave: boolean;
+  onWorkspaceAutoSaveChange: (enabled: boolean) => void;
+  /** 最近一次保存时间（ms）；null 表示当前没有已保存快照。 */
+  workspaceSavedAt: number | null;
+  onClearSavedWorkspace: () => void;
   /** 打开 GitHub Releases 网页（手动下载备用入口）。 */
   onOpenReleases: () => void;
   onOpenRepo: () => void;
@@ -190,9 +199,14 @@ export default function SettingsModal({
   onCloseActionChange,
   updateState,
   onCheckUpdate,
+  onDownloadUpdate,
   onInstallUpdate,
   onRelaunch,
   taskCount,
+  workspaceAutoSave,
+  onWorkspaceAutoSaveChange,
+  workspaceSavedAt,
+  onClearSavedWorkspace,
   onOpenReleases,
   onOpenRepo,
   onOpenDisclaimer,
@@ -207,8 +221,7 @@ export default function SettingsModal({
   } = useLanguage();
   const [page, setPage] = useState<SettingsPage>(initialPage);
   const [langOpen, setLangOpen] = useState(false);
-  const [version, setVersion] = useState("0.1.10");
-  const [confirmRelaunch, setConfirmRelaunch] = useState(false);
+  const [version, setVersion] = useState("0.1.11");
   const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheNote, setCacheNote] = useState<{ kind: "ok" | "err"; text: string } | null>(
@@ -226,7 +239,6 @@ export default function SettingsModal({
   useEffect(() => {
     if (!open) return;
     setPage(initialPage);
-    setConfirmRelaunch(false);
     setLangOpen(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -411,6 +423,45 @@ export default function SettingsModal({
                     {t(
                       "选择「最小化到托盘」后，应用会隐藏到系统托盘（Windows 通知区域 / macOS 菜单栏）并保留当前任务；点击托盘图标恢复窗口，右键菜单可退出。",
                     )}
+                  </div>
+                </section>
+
+                <section className="pref-section">
+                  <div className="pref-section-title">{t("任务自动保存")}</div>
+                  <div className="pref-section-desc">
+                    {t(
+                      "任务列表、页序、裁剪、分话、可选的原 CBZ 与打包选项会自动保存到本机应用数据目录。安装更新、重启或意外退出后，下次启动时自动恢复；关闭开关会停止自动保存并清除已保存的任务快照。",
+                    )}
+                  </div>
+                  <div className="pref-card">
+                    <Switch
+                      checked={workspaceAutoSave}
+                      onChange={onWorkspaceAutoSaveChange}
+                      title={t("自动保存当前任务")}
+                      desc={t(
+                        "任务改动后短暂延迟即保存到本机（不会上传）；更新重启前会再次保存，重启后自动恢复。",
+                      )}
+                    />
+                    <div className="pref-row">
+                      <div className="pref-text">
+                        <div className="pref-title">{t("已保存的任务快照")}</div>
+                        <div className="pref-desc">
+                          {workspaceSavedAt
+                            ? t("最近保存于 {{time}}", {
+                                time: new Date(workspaceSavedAt).toLocaleString(locale),
+                              })
+                            : t("当前没有已保存的任务快照。")}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={onClearSavedWorkspace}
+                        disabled={!workspaceSavedAt}
+                      >
+                        {t("清空已保存任务")}
+                      </button>
+                    </div>
                   </div>
                 </section>
               </>
@@ -948,7 +999,7 @@ export default function SettingsModal({
                 </div>
                 <div className="update-hero-desc">
                   {t(
-                    "更新会直接在应用内下载、校验签名并安装，无需手动下载安装包。",
+                    "更新包先在应用内下载并校验签名，不会自动退出；下载完成后由你决定何时「重启并安装」，重启前会自动保存当前任务。",
                   )}
                 </div>
                 <button
@@ -956,8 +1007,7 @@ export default function SettingsModal({
                   onClick={onCheckUpdate}
                   disabled={
                     updateState.status === "checking" ||
-                    updateState.status === "downloading" ||
-                    updateState.status === "ready"
+                    isUpdateInProgressStatus(updateState.status)
                   }
                 >
                   {updateState.status === "checking"
@@ -993,14 +1043,14 @@ export default function SettingsModal({
                     {updateState.info.body && (
                       <div className="update-notes">{updateState.info.body}</div>
                     )}
-                    {isWindowsPlatform() && (
-                      <div className="update-status-sub">
-                        {t("下载完成后会自动退出并完成安装，随后自动重启应用。")}
-                      </div>
-                    )}
+                    <div className="update-status-sub">
+                      {t(
+                        "先下载并校验更新包，不会自动退出；下载完成后可继续处理任务，由你决定何时重启安装。",
+                      )}
+                    </div>
                     <div className="update-actions">
-                      <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
-                        {t("下载并安装")}
+                      <button className="btn btn-primary btn-sm" onClick={onDownloadUpdate}>
+                        {t("下载更新")}
                       </button>
                       <button className="link-btn" onClick={onOpenReleases}>
                         {t("前往 Releases 查看 ↗")}
@@ -1012,53 +1062,82 @@ export default function SettingsModal({
                 {updateState.status === "downloading" && (
                   <div className="update-status new">
                     <div className="update-status-title">
-                      {updateState.installing
-                        ? t("正在安装更新…")
-                        : t("正在下载 v{{version}}…", {
-                            version: updateState.info.version,
-                          })}
+                      {t("正在下载 v{{version}}…", {
+                        version: updateState.info.version,
+                      })}
                     </div>
-                    {!updateState.installing && (
-                      <>
-                        <div
-                          className="update-progress"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={
+                    <div
+                      className="update-progress"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={
+                        downloadPercent(
+                          updateState.downloaded,
+                          updateState.total,
+                        ) ?? undefined
+                      }
+                    >
+                      <span
+                        style={{
+                          width: `${
                             downloadPercent(
                               updateState.downloaded,
                               updateState.total,
-                            ) ?? undefined
-                          }
-                        >
-                          <span
-                            style={{
-                              width: `${
-                                downloadPercent(
-                                  updateState.downloaded,
-                                  updateState.total,
-                                ) ?? 0
-                              }%`,
-                            }}
-                          />
-                        </div>
-                        <div className="update-status-sub">
-                          {formatDownloadProgress(
-                            updateState.downloaded,
-                            updateState.total,
-                          )}
-                        </div>
-                      </>
-                    )}
+                            ) ?? 0
+                          }%`,
+                        }}
+                      />
+                    </div>
                     <div className="update-status-sub">
-                      {isWindowsPlatform()
+                      {formatDownloadProgress(
+                        updateState.downloaded,
+                        updateState.total,
+                      )}
+                    </div>
+                    <div className="update-status-sub">
+                      {t(
+                        "更新包正在后台下载并校验，期间可继续处理任务；完成后不会自动退出，由你决定何时重启安装。",
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "downloaded" && (
+                  <div className="update-status new">
+                    <div className="update-status-title">
+                      {t("✓ 更新包已下载并校验完成")}
+                    </div>
+                    <div className="update-status-sub">
+                      {taskCount > 0
                         ? t(
-                            "下载完成后将自动退出应用并安装，安装完成后会自动重启，请勿关闭窗口。",
+                            "可继续处理任务；点击「重启并安装」前会自动保存当前 {{n}} 个任务，重启后自动恢复。",
+                            { n: taskCount },
                           )
                         : t(
-                            "下载完成后会自动校验签名并安装，完成后由你决定何时重启。",
+                            "可继续处理任务；点击「重启并安装」后应用会自动重启，当前任务会自动保存并在重启后恢复。",
                           )}
+                    </div>
+                    <div className="update-actions">
+                      <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
+                        {t("重启并安装")}
+                      </button>
+                      <button className="link-btn" onClick={onOpenReleases}>
+                        {t("前往 Releases 查看 ↗")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {updateState.status === "installing" && (
+                  <div className="update-status new">
+                    <div className="update-status-title">
+                      {t("正在安装更新并重启…")}
+                    </div>
+                    <div className="update-status-sub">
+                      {t(
+                        "当前任务已自动保存，重启完成后会自动恢复；请勿关闭应用或强制退出。",
+                      )}
                     </div>
                   </div>
                 )}
@@ -1069,61 +1148,53 @@ export default function SettingsModal({
                       {t("✓ 更新已安装，重启后生效")}
                     </div>
                     <div className="update-status-sub">
-                      {t("v{{version}} 已替换当前版本，当前运行的仍是旧版本。", {
-                        version: updateState.info.version,
-                      })}
+                      {t(
+                        "v{{version}} 已替换当前版本，当前运行的仍是旧版本。重启前会先保存当前任务，重启后自动恢复。",
+                        { version: updateState.info.version },
+                      )}
                     </div>
-                    {confirmRelaunch ? (
-                      <div className="update-confirm">
-                        <div className="update-confirm-text">
-                          {t(
-                            "当前有 {{n}} 本任务未导出，重启会丢失这些任务及页序、分话调整。仍要立即重启吗？",
-                            { n: taskCount },
-                          )}
-                        </div>
-                        <div className="update-actions">
-                          <button
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => setConfirmRelaunch(false)}
-                          >
-                            {t("取消")}
-                          </button>
-                          <button className="btn btn-primary btn-sm" onClick={onRelaunch}>
-                            {t("仍要重启")}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="update-actions">
-                        <button
-                          className="btn btn-primary btn-sm"
-                          onClick={() => {
-                            if (taskCount > 0) setConfirmRelaunch(true);
-                            else onRelaunch();
-                          }}
-                        >
-                          {t("立即重启")}
-                        </button>
-                        {taskCount > 0 && (
-                          <span className="update-status-sub">
-                            {t("重启前会再次确认，避免丢失当前任务")}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                    <div className="update-actions">
+                      <button className="btn btn-primary btn-sm" onClick={onRelaunch}>
+                        {t("立即重启")}
+                      </button>
+                      {taskCount > 0 && (
+                        <span className="update-status-sub">
+                          {t("重启前会自动保存 {{n}} 个任务", { n: taskCount })}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
 
                 {updateState.status === "error" && (
                   <div className="update-status error">
                     <div className="update-status-title">
-                      {updateState.info ? t("更新安装失败") : t("检查失败")}
+                      {updateState.info
+                        ? (updateState.stage ?? "download") === "relaunch"
+                          ? t("更新已安装，但自动重启失败")
+                          : (updateState.stage ?? "download") === "install"
+                            ? t("更新安装失败")
+                            : t("更新下载失败")
+                        : t("检查失败")}
                     </div>
                     <div className="update-status-sub">{updateState.message}</div>
                     <div className="update-actions">
                       {updateState.info && (
-                        <button className="btn btn-primary btn-sm" onClick={onInstallUpdate}>
-                          {t("重试下载安装")}
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={
+                            (updateState.stage ?? "download") === "relaunch"
+                              ? onRelaunch
+                              : (updateState.stage ?? "download") === "install"
+                                ? onInstallUpdate
+                                : onDownloadUpdate
+                          }
+                        >
+                          {(updateState.stage ?? "download") === "relaunch"
+                            ? t("重试重启")
+                            : (updateState.stage ?? "download") === "install"
+                              ? t("重试安装")
+                              : t("重试下载")}
                         </button>
                       )}
                       <button className="link-btn" onClick={onOpenReleases}>

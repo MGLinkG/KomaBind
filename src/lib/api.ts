@@ -56,6 +56,91 @@ export function collectFolderImports(paths: string[]): Promise<FolderImport[]> {
   return invokeCmd<FolderImport[]>("collect_folder_imports", { paths });
 }
 
+/** CBZ 预览中第一层子目录分组（名称 + 图片张数）。 */
+export interface CbzGroupCount {
+  name: string;
+  count: number;
+}
+
+/** 单个 CBZ 的预览信息：页数、子目录分组、回填书名；单本失败时 ok=false 且带本地化后的 error。 */
+export interface CbzPreview {
+  path: string;
+  name: string;
+  ok: boolean;
+  error: string | null;
+  pageCount: number;
+  looseCount: number;
+  groups: CbzGroupCount[];
+  title: string;
+  hasComicInfo: boolean;
+}
+
+/** 导入后第一层子目录分组对应的解压图片路径（用于「每个子文件夹建一话」）。 */
+export interface CbzChapterGroup {
+  name: string;
+  paths: string[];
+}
+
+/** 单本 CBZ 的导入结果：成功时 task 带解压页面与回填元数据；失败时 error 为原因。 */
+export interface CbzImportResult {
+  path: string;
+  ok: boolean;
+  error: string | null;
+  task: ComicTask | null;
+  groups: CbzChapterGroup[];
+}
+
+/** 检查所选 CBZ（只读目录与 ComicInfo，不解压）：返回每本预览；错误文案按当前界面语言转换。 */
+export async function inspectCbz(paths: string[]): Promise<CbzPreview[]> {
+  const list = await invokeCmd<CbzPreview[]>("inspect_cbz", { paths });
+  return list.map((p) => ({
+    ...p,
+    error: p.error ? translateBackendError(p.error) : null,
+  }));
+}
+
+/** 导入所选 CBZ：逐个解压到应用缓存目录并生成任务（每本一个）；单本失败不影响其余本。 */
+export async function importCbz(paths: string[]): Promise<CbzImportResult[]> {
+  const list = await invokeCmd<CbzImportResult[]>("import_cbz", { paths });
+  return list.map((r) => ({
+    ...r,
+    error: r.error ? translateBackendError(r.error) : null,
+  }));
+}
+
+/** 重命名原 CBZ 时目标文件名已存在的处理策略。 */
+export type CbzRenameConflictPolicy = "suffix" | "skip" | "overwrite";
+
+/** 重命名原 CBZ 的单本请求：书名由导入预览弹窗最终确定。 */
+export interface CbzRenameItem {
+  path: string;
+  title: string;
+}
+
+/** 单本原 CBZ 的重命名结果：成功时 newPath 为新路径；skipped 表示因重名跳过。 */
+export interface CbzRenameResult {
+  path: string;
+  newPath: string | null;
+  renamed: boolean;
+  skipped: boolean;
+  error: string | null;
+}
+
+/** 按书名重命名导入时的原 CBZ 文件（只改文件名，不改内容）；错误文案按当前界面语言转换。 */
+export async function renameCbzFiles(
+  items: CbzRenameItem[],
+  onConflict: CbzRenameConflictPolicy,
+): Promise<CbzRenameResult[]> {
+  const list = await invokeCmd<CbzRenameResult[]>("rename_cbz_files", {
+    items,
+    onConflict,
+  });
+  return list.map((r) => ({
+    ...r,
+    error: r.error ? translateBackendError(r.error) : null,
+  }));
+}
+
 /** 创建任务：使用预先扫描好的页面与用户确认的任务名。 */
 export async function createTask(
   title: string,
@@ -67,13 +152,14 @@ export async function createTask(
   );
 }
 
-/** 拖拽路径分类结果：区分文件夹与可识别的图片文件。 */
+/** 拖拽路径分类结果：区分文件夹、可识别的图片文件与 CBZ 漫画包。 */
 export interface DropPaths {
   dirs: string[];
   images: string[];
+  cbz: string[];
 }
 
-/** 拖拽路径分类：文件夹走「扫描文件夹」，图片走「创建任务」。 */
+/** 拖拽路径分类：文件夹走「扫描文件夹」，图片走「创建任务」，CBZ 走「导入 CBZ」。 */
 export function classifyDropPaths(paths: string[]): Promise<DropPaths> {
   return invokeCmd<DropPaths>("classify_drop_paths", { paths });
 }
@@ -135,6 +221,53 @@ export function hideToTray(): Promise<void> {
   return invokeCmd<void>("hide_to_tray");
 }
 
+// ---------- 工作区快照（自动保存 / 重启恢复） ----------
+
+/** 工作区快照：完整任务列表（页序 / 裁剪 / 分话 / 元数据 / 原 CBZ 来源）、当前选中任务与打包选项。 */
+export interface WorkspaceSnapshot {
+  version: number;
+  savedAt: number;
+  tasks: ComicTask[];
+  activeId: string | null;
+  options: PackOptions;
+}
+
+/** 启动恢复结果：清理后的快照与缺失统计（缺失页已剔除、失效任务已跳过）。 */
+export interface WorkspaceLoad {
+  snapshot: WorkspaceSnapshot | null;
+  missingPages: number;
+  droppedTasks: number;
+}
+
+/** 读取上次保存的工作区快照并恢复页面访问权限。 */
+export function loadWorkspace(): Promise<WorkspaceLoad> {
+  return invokeCmd<WorkspaceLoad>("load_workspace");
+}
+
+/** 保存工作区快照（后端原子写入并保留上一版备份）。 */
+export function saveWorkspace(snapshot: WorkspaceSnapshot): Promise<void> {
+  return invokeCmd<void>("save_workspace", { snapshot });
+}
+
+/** 清除工作区快照（不删除当前任务引用的磁盘文件）。 */
+export function clearWorkspace(): Promise<void> {
+  return invokeCmd<void>("clear_workspace");
+}
+
+/**
+ * 清理 CBZ 持久化解压目录中不再被引用的子目录。
+ * 传入 removablePaths 时仅允许删除这些路径所在的目录，避免误删并发导入的新目录。
+ */
+export function pruneWorkspaceImports(
+  keepPaths: string[],
+  removablePaths?: string[] | null,
+): Promise<number> {
+  return invokeCmd<number>("prune_workspace_imports", {
+    keepPaths,
+    removablePaths: removablePaths ?? null,
+  });
+}
+
 /** 真正退出应用（跳过关闭询问；由退出确认弹窗确认后调用）。 */
 export function quitApp(): Promise<void> {
   return invokeCmd<void>("quit_app");
@@ -167,6 +300,14 @@ export async function pickImportPaths(
   filterLabel = tr("漫画图片"),
 ): Promise<string[]> {
   return invokeCmd<string[]>("pick_import_paths", { title, filterLabel });
+}
+
+/** 导入 CBZ：可一次多选 `.cbz` 漫画包。 */
+export async function pickCbzPaths(
+  title = tr("选择要导入的 CBZ 漫画包（可多选）"),
+  filterLabel = tr("CBZ 漫画包"),
+): Promise<string[]> {
+  return invokeCmd<string[]>("pick_cbz_paths", { title, filterLabel });
 }
 
 /** 单本打包的保存路径。 */

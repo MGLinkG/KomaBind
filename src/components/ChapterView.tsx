@@ -30,11 +30,14 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import ImageViewer from "./ImageViewer";
+import MergeChaptersDialog from "./MergeChaptersDialog";
 import { useT } from "@/i18n";
 import {
   chapterColorIndex,
+  chapterDisplayName,
   chapterRangeLabel,
   defaultChapterName,
+  hasChapterNumbering,
   movePagesNearTarget,
   pagesOfChapter,
   reorderGroupPages,
@@ -45,6 +48,7 @@ import {
   availableMoveTargets,
   hasChapterOwnership,
   resolveContextPaths,
+  shouldDismissMenuOnScroll,
 } from "@/lib/chapterMenu";
 import { splitFilename } from "@/lib/filename";
 import { useThumbnailSrc } from "@/lib/thumbnails";
@@ -74,7 +78,8 @@ export const DRAG_OVERLAY_STYLE = { pointerEvents: "none" } as const;
 /** 右键菜单尺寸估算（用于视口边缘避让） */
 const CONTEXT_MENU_WIDTH = 264;
 const CONTEXT_MENU_HEIGHT_PAGE = 184;
-const CONTEXT_MENU_HEIGHT_CHAPTER = 96;
+/** 话操作菜单高度估算（含上移/下移、序号前缀开关与合并话） */
+const CONTEXT_MENU_HEIGHT_CHAPTER = 198;
 const CONTEXT_MENU_HEIGHT_BLANK = 56;
 /** 菜单与视口边缘的最小距离 */
 const CONTEXT_MENU_MARGIN = 8;
@@ -136,6 +141,8 @@ interface ChapterViewProps {
   onReorderPages: (pages: PageImage[]) => void;
   /** 话排序（拖拽手柄或右键上移/下移）：把 activeId 的话移动到 overId 的位置 */
   onReorderChapters: (activeId: string, overId: string) => void;
+  /** 按当前排序为全部话添加或移除序号前缀（只改展示前缀，不改原名，可撤销） */
+  onSetChapterNumbering: (enabled: boolean) => void;
   onRemovePage: (index: number) => void;
   onRenamePage: (index: number, newStem: string) => void;
   onCropPage: (index: number, crop: CropRect | null, scope: CropScope) => void;
@@ -152,6 +159,8 @@ interface ChapterViewProps {
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
   onExportAllChapters: () => void;
+  /** 合并话：把 sourceIds 话并入 targetId 话，name 为最终话名 */
+  onMergeChapters: (targetId: string, sourceIds: string[], name: string) => void;
   /** 进入分话选择模式（停留在分话视图） */
   onStartSelect: () => void;
 }
@@ -429,6 +438,7 @@ function GripIcon() {
 /** 单个话分组：可接收拖入的页面；话名重命名、导出、删除，以及组内缩略图。 */
 function ChapterGroup({
   chapter,
+  displayName,
   colorIndex,
   task,
   indexMap,
@@ -452,6 +462,8 @@ function ChapterGroup({
   onAutoRenameConsumed,
 }: {
   chapter: Chapter;
+  /** 含序号前缀的展示名（重命名编辑框仍编辑原名 chapter.name） */
+  displayName: string;
   colorIndex: number;
   task: ComicTask;
   indexMap: Map<string, number>;
@@ -597,7 +609,7 @@ function ChapterGroup({
       className={`chapter-group ch-${colorIndex}${dropClass}${
         chapterDragging ? " chapter-sorting" : ""
       }`}
-      aria-label={t("话：{{name}}", { name: chapter.name })}
+      aria-label={t("话：{{name}}", { name: displayName })}
     >
       <header className="chapter-group-head">
         <button
@@ -608,7 +620,7 @@ function ChapterGroup({
           {...sortListeners}
           disabled={sortDisabled}
           title={t("拖动调整话顺序")}
-          aria-label={t("拖动调整话顺序：{{name}}", { name: chapter.name })}
+          aria-label={t("拖动调整话顺序：{{name}}", { name: displayName })}
         >
           <GripIcon />
         </button>
@@ -626,7 +638,7 @@ function ChapterGroup({
         ) : (
           <span
             className="cg-name"
-            title={chapter.name}
+            title={displayName}
             onDoubleClick={(e) => {
               if (actionsDisabled) return;
               e.preventDefault();
@@ -634,7 +646,7 @@ function ChapterGroup({
               startRename();
             }}
           >
-            {chapter.name}
+            {displayName}
           </span>
         )}
         <span className="cg-count">{t("{{n}} 页", { n: groupPages.length })}</span>
@@ -653,7 +665,7 @@ function ChapterGroup({
           onClick={() => onExportChapter(chapter.id)}
           disabled={actionsDisabled || groupPages.length === 0}
           title={t("导出为「{{name}}.cbz」", {
-            name: `${task.title}-${chapter.name}`,
+            name: `${task.title}-${displayName}`,
           })}
         >
           {t("导出本话")}
@@ -664,7 +676,7 @@ function ChapterGroup({
           onClick={startRename}
           disabled={actionsDisabled}
           title={t("重命名话")}
-          aria-label={t("重命名 {{name}}", { name: chapter.name })}
+          aria-label={t("重命名 {{name}}", { name: displayName })}
         >
           <PencilIcon size={14} />
         </button>
@@ -674,7 +686,7 @@ function ChapterGroup({
           onClick={() => onRemoveChapter(chapter.id)}
           disabled={actionsDisabled}
           title={t("删除此话（页面保留为未分组）")}
-          aria-label={t("删除 {{name}}", { name: chapter.name })}
+          aria-label={t("删除 {{name}}", { name: displayName })}
         >
           <TrashIcon size={14} />
         </button>
@@ -983,6 +995,7 @@ export default function ChapterView({
   onMovePages,
   onReorderPages,
   onReorderChapters,
+  onSetChapterNumbering,
   onRemovePage,
   onRenamePage,
   onCropPage,
@@ -995,6 +1008,7 @@ export default function ChapterView({
   onRemoveChapter,
   onExportChapter,
   onExportAllChapters,
+  onMergeChapters,
   onStartSelect,
 }: ChapterViewProps) {
   const t = useT();
@@ -1027,10 +1041,14 @@ export default function ChapterView({
   const ownerNameByPath = useMemo(() => {
     const names = new Map<string, string>();
     for (const chapter of chapters) {
-      for (const path of chapter.paths) names.set(path, chapter.name);
+      const displayName = chapterDisplayName(chapters, chapter);
+      for (const path of chapter.paths) names.set(path, displayName);
     }
     return names;
   }, [chapters]);
+
+  /** 是否已为全部话启用序号前缀（添加/移除统一作用于全部话） */
+  const numberingEnabled = useMemo(() => hasChapterNumbering(chapters), [chapters]);
 
   /** 话排序拖拽会话：记录被拖动的话 id（与页面拖拽状态互斥） */
   const [chapterDrag, setChapterDrag] = useState<{ id: string } | null>(null);
@@ -1404,6 +1422,16 @@ export default function ChapterView({
     finishDrag();
   };
 
+  // 合并话弹窗当前目标话（右键「合并话…」打开）；切换任务时关闭避免残留旧任务的话
+  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null);
+  useEffect(() => {
+    setMergeTargetId(null);
+  }, [task.id]);
+  const mergeTarget =
+    mergeTargetId !== null
+      ? chapters.find((c) => c.id === mergeTargetId) ?? null
+      : null;
+
   // ---------- 右键菜单：图片支持添加到话 / 移出话 / 新建话并移入；空白与头部保留新建空话 ----------
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [submenuOpen, setSubmenuOpen] = useState(false);
@@ -1597,15 +1625,20 @@ export default function ChapterView({
       }
     };
     const onDismiss = () => closeMenu();
+    // scroll 不冒泡但在捕获阶段会到达 window，需区分菜单内部滚动（子菜单滚轮/滚动条）与外部滚动
+    const onScroll = (e: Event) => {
+      if (!shouldDismissMenuOnScroll(e.target)) return;
+      closeMenu();
+    };
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("scroll", onDismiss, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onDismiss);
     window.addEventListener("blur", onDismiss);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("scroll", onDismiss, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onDismiss);
       window.removeEventListener("blur", onDismiss);
     };
@@ -1717,19 +1750,20 @@ export default function ChapterView({
       const id = overId.slice(CHAPTER_DROP_PREFIX.length);
       const chapter = chapters.find((c) => c.id === id);
       if (!chapter) return null;
+      const displayName = chapterDisplayName(chapters, chapter);
       const noop = dragState.paths.every((p) => ownerByPath.get(p) === id);
       if (noop) {
         return {
           noop: true,
-          text: t("已在「{{name}}」，松开无变化", { name: chapter.name }),
+          text: t("已在「{{name}}」，松开无变化", { name: displayName }),
         };
       }
       return {
         noop: false,
         text:
           armedId === overId
-            ? t("已悬停确认 · 松开移入「{{name}}」", { name: chapter.name })
-            : t("松开移入「{{name}}」", { name: chapter.name }),
+            ? t("已悬停确认 · 松开移入「{{name}}」", { name: displayName })
+            : t("松开移入「{{name}}」", { name: displayName }),
       };
     }
     return null;
@@ -1794,6 +1828,19 @@ export default function ChapterView({
             </button>
             <button
               type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onSetChapterNumbering(!numberingEnabled)}
+              disabled={busy || chapters.length === 0}
+              title={
+                numberingEnabled
+                  ? t("移除全部话的序号前缀，原话名不变")
+                  : t("按当前排序为全部话添加「1. 原名」前缀，原话名不变")
+              }
+            >
+              {numberingEnabled ? t("移除序号前缀") : t("添加序号前缀")}
+            </button>
+            <button
+              type="button"
               className="btn btn-primary btn-sm"
               onClick={onExportAllChapters}
               disabled={busy || !hasExportableChapter}
@@ -1842,6 +1889,7 @@ export default function ChapterView({
               <ChapterGroup
                 key={chapter.id}
                 chapter={chapter}
+                displayName={chapterDisplayName(chapters, chapter)}
                 colorIndex={chapterColorIndex(chapters, chapter.id)}
                 task={task}
                 indexMap={indexMap}
@@ -1900,7 +1948,7 @@ export default function ChapterView({
             <DragPreview state={dragState} />
           ) : draggingChapter ? (
             <ChapterDragPreview
-              name={draggingChapter.name}
+              name={chapterDisplayName(chapters, draggingChapter)}
               count={pagesOfChapter(pages, draggingChapter).length}
             />
           ) : null}
@@ -1972,7 +2020,7 @@ export default function ChapterView({
                             type="button"
                             role="menuitem"
                             className="ctx-menu-item"
-                            title={chapter.name}
+                            title={chapterDisplayName(chapters, chapter)}
                             onClick={() => applyMoveToChapter(chapter.id)}
                             onKeyDown={handleMenuItemKeyDown}
                           >
@@ -1983,7 +2031,9 @@ export default function ChapterView({
                               )}`}
                               aria-hidden="true"
                             />
-                            <span className="ctx-submenu-name">{chapter.name}</span>
+                            <span className="ctx-submenu-name">
+                              {chapterDisplayName(chapters, chapter)}
+                            </span>
                             <span className="ctx-submenu-count">
                               {t("{{n}} 页", { n: count })}
                             </span>
@@ -2023,9 +2073,9 @@ export default function ChapterView({
                   <div
                     className="ctx-menu-heading"
                     role="presentation"
-                    title={menuChapter.name}
+                    title={chapterDisplayName(chapters, menuChapter)}
                   >
-                    {menuChapter.name}
+                    {chapterDisplayName(chapters, menuChapter)}
                   </div>
                   <button
                     type="button"
@@ -2054,6 +2104,55 @@ export default function ChapterView({
                       ↓
                     </span>
                     <span>{t("下移")}</span>
+                  </button>
+                  <div className="ctx-menu-sep" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ctx-menu-item"
+                    disabled={busy || selecting}
+                    title={
+                      numberingEnabled
+                        ? t("移除全部话的序号前缀，原话名不变")
+                        : t("按当前排序为全部话添加「1. 原名」前缀，原话名不变")
+                    }
+                    onClick={() => {
+                      closeMenu();
+                      onSetChapterNumbering(!numberingEnabled);
+                    }}
+                    onKeyDown={handleMenuItemKeyDown}
+                  >
+                    <span className="ctx-menu-glyph" aria-hidden="true">
+                      #
+                    </span>
+                    <span>
+                      {numberingEnabled ? t("移除序号前缀") : t("添加序号前缀")}
+                    </span>
+                  </button>
+                  <div className="ctx-menu-sep" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ctx-menu-item"
+                    disabled={busy || selecting || chapters.length < 2}
+                    title={
+                      chapters.length < 2
+                        ? t("至少需要两话才能合并")
+                        : t("把其他话并入「{{name}}」，可选择保留哪一话名或另起名称", {
+                            name: chapterDisplayName(chapters, menuChapter),
+                          })
+                    }
+                    onClick={() => {
+                      const id = menuChapter.id;
+                      closeMenu();
+                      setMergeTargetId(id);
+                    }}
+                    onKeyDown={handleMenuItemKeyDown}
+                  >
+                    <span className="ctx-menu-glyph" aria-hidden="true">
+                      ⇄
+                    </span>
+                    <span>{t("合并话…")}</span>
                   </button>
                 </>
               ) : (
@@ -2089,6 +2188,21 @@ export default function ChapterView({
               : t("停留片刻即可新建一话")}
           </span>
         </div>
+      )}
+
+      {mergeTarget && (
+        <MergeChaptersDialog
+          key={mergeTarget.id}
+          chapters={chapters}
+          pages={pages}
+          targetId={mergeTarget.id}
+          onCancel={() => setMergeTargetId(null)}
+          onConfirm={(sourceIds, name) => {
+            const targetId = mergeTarget.id;
+            setMergeTargetId(null);
+            onMergeChapters(targetId, sourceIds, name);
+          }}
+        />
       )}
 
       {preview && viewerPages && viewerPage && viewerIndex >= 0 && (

@@ -4,12 +4,16 @@ import {
   addChapter,
   buildChapterTask,
   buildUnassignedTask,
+  chapterDisplayName,
   chapterFileStem,
   chapterNumberFromName,
+  chapterNumberPrefix,
   chapterRangeLabel,
   countUsableChapters,
   defaultChapterName,
+  hasChapterNumbering,
   hasUsableChapters,
+  mergeChapters,
   movePagesBetweenChapters,
   movePagesNearTarget,
   parseChapterNumber,
@@ -21,9 +25,12 @@ import {
   removePathsFromChapters,
   renamePathInChapters,
   selectionChapterImpact,
+  setChapterNumbering,
+  survivingChapterNamesAfterCreate,
   toChineseNumber,
   unassignedFileStem,
   unassignedPages,
+  withChapterNumberPrefix,
 } from "./chapters";
 import type { Chapter, ComicTask, PageImage } from "@/types";
 
@@ -74,6 +81,8 @@ describe("中文数字与默认话名", () => {
     expect(parseChapterNumber("零")).toBeNull();
     expect(chapterNumberFromName("第 12 话")).toBe(12);
     expect(chapterNumberFromName("第一话")).toBe(1);
+    expect(chapterNumberFromName("章 3")).toBe(3);
+    expect(chapterNumberFromName("12장")).toBe(12);
     expect(chapterNumberFromName("序章")).toBeNull();
   });
 
@@ -81,7 +90,27 @@ describe("中文数字与默认话名", () => {
     expect(defaultChapterName([])).toBe("第一话");
     expect(defaultChapterName([{ name: "第一话" }, { name: "第二话" }])).toBe("第三话");
     expect(defaultChapterName([{ name: "第一话" }, { name: "第五话" }])).toBe("第六话");
-    expect(defaultChapterName([{ name: "序章" }])).toBe("第二话");
+    expect(defaultChapterName([{ name: "序章" }])).toBe("第一话");
+  });
+
+  it("包含自定义名话时按已有最大序号递增，不被话数量多顶一号", () => {
+    // 第一话、女仆（自定义名）、第二话：最大序号 2，新建应为第三话而不是第四话
+    expect(
+      defaultChapterName([
+        { name: "第一话" },
+        { name: "女仆" },
+        { name: "第二话" },
+      ]),
+    ).toBe("第三话");
+    expect(
+      defaultChapterName([
+        { name: "女仆" },
+        { name: "第一话" },
+        { name: "第二话" },
+      ]),
+    ).toBe("第三话");
+    // 仅自定义名话时不跳号
+    expect(defaultChapterName([{ name: "女仆" }, { name: "番外" }])).toBe("第一话");
   });
 });
 
@@ -605,5 +634,210 @@ describe("话排序与默认名自动重编号", () => {
     expect(reorderChapters(list, "missing", "a")).toBeNull();
     const back = reorderChapters(moved, "a", "b")!;
     expect(back.map((c) => c.id)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("话序号前缀", () => {
+  it("按位置拼接「1. 原名」，未启用时保持原名", () => {
+    expect(chapterNumberPrefix(0, true)).toBe("1. ");
+    expect(chapterNumberPrefix(9, true)).toBe("10. ");
+    expect(chapterNumberPrefix(0, false)).toBe("");
+    expect(withChapterNumberPrefix(2, "校园篇", true)).toBe("3. 校园篇");
+    expect(withChapterNumberPrefix(2, "校园篇", false)).toBe("校园篇");
+
+    const list: Chapter[] = [
+      { id: "a", name: "女仆", paths: [], numbered: true },
+      { id: "b", name: "第二话", paths: [] },
+      { id: "c", name: "校园篇", paths: [], numbered: true },
+    ];
+    expect(chapterDisplayName(list, list[0])).toBe("1. 女仆");
+    expect(chapterDisplayName(list, list[1])).toBe("第二话");
+    expect(chapterDisplayName(list, list[2])).toBe("3. 校园篇");
+    // 不在当前列表中（如已删除的话）退回原名
+    expect(chapterDisplayName([], list[0])).toBe("女仆");
+  });
+
+  it("排序后展示前缀自动跟随新位置，话名不被改动", () => {
+    const list: Chapter[] = [
+      { id: "a", name: "第二话", paths: ["/comic/001.jpg"], autoName: true, numbered: true },
+      { id: "b", name: "序章", paths: ["/comic/002.jpg"], numbered: true },
+      { id: "c", name: "第一话", paths: ["/comic/003.jpg"], autoName: true, numbered: true },
+    ];
+    const moved = reorderChapters(list, "c", "b")!;
+    const { chapters: renamed } = renumberAutoChapters(moved);
+    expect(renamed.map((c) => c.name)).toEqual(["第一话", "第二话", "序章"]);
+    expect(renamed.map((c) => chapterDisplayName(renamed, c))).toEqual([
+      "1. 第一话",
+      "2. 第二话",
+      "3. 序章",
+    ]);
+    expect(renamed.every((c) => c.numbered === true)).toBe(true);
+  });
+
+  it("添加/移除序号前缀作用于全部话（含 0 页空话），不改原名且可撤销", () => {
+    const before: Chapter[] = [
+      { id: "a", name: "女仆", paths: ["/comic/001.jpg"] },
+      { id: "b", name: "空话", paths: [], autoName: true },
+    ];
+    expect(hasChapterNumbering(before)).toBe(false);
+    const added = setChapterNumbering(before, true);
+    expect(added.changedCount).toBe(2);
+    expect(added.chapters.every((c) => c.numbered === true)).toBe(true);
+    expect(added.chapters.map((c) => c.name)).toEqual(["女仆", "空话"]);
+    expect(hasChapterNumbering(added.chapters)).toBe(true);
+    // 已启用时再次添加返回原引用
+    const again = setChapterNumbering(added.chapters, true);
+    expect(again.changedCount).toBe(0);
+    expect(again.chapters).toBe(added.chapters);
+
+    const removed = setChapterNumbering(added.chapters, false);
+    expect(removed.changedCount).toBe(2);
+    expect(removed.chapters.every((c) => !("numbered" in c))).toBe(true);
+    expect(removed.chapters.map((c) => c.name)).toEqual(["女仆", "空话"]);
+    expect(hasChapterNumbering(removed.chapters)).toBe(false);
+    // 原数组未被修改
+    expect(before.every((c) => !("numbered" in c))).toBe(true);
+  });
+
+  it("启用前缀后新建话继承编号；未启用时不带标记", () => {
+    const plain: Chapter[] = [{ id: "a", name: "第一话", paths: ["/comic/001.jpg"] }];
+    const plainNext = addChapter(plain, {
+      id: "n",
+      name: "第二话",
+      paths: [],
+      autoName: true,
+    });
+    expect(plainNext.find((c) => c.id === "n")?.numbered).toBeUndefined();
+
+    const numbered = setChapterNumbering(plain, true).chapters;
+    const next = addChapter(numbered, {
+      id: "n",
+      name: "第二话",
+      paths: [],
+      autoName: true,
+    });
+    const created = next.find((c) => c.id === "n")!;
+    expect(created.numbered).toBe(true);
+    expect(chapterDisplayName(next, created)).toBe("2. 第二话");
+  });
+
+  it("自动重编号与手动改名都保留编号标记", () => {
+    const list: Chapter[] = [
+      { id: "a", name: "第二话", paths: [], autoName: true, numbered: true },
+      { id: "b", name: "第一话", paths: [], autoName: true, numbered: true },
+    ];
+    const { chapters: renamed } = renumberAutoChapters(list);
+    expect(renamed.map((c) => c.numbered)).toEqual([true, true]);
+    const manual = renameChapter(renamed, "a", "番外");
+    const target = manual.find((c) => c.id === "a")!;
+    expect(target.numbered).toBe(true);
+    expect(target.autoName).toBe(false);
+    expect(chapterDisplayName(manual, target)).toBe("1. 番外");
+  });
+
+  it("导出任务标题与选页影响提示使用带前缀展示名", () => {
+    const t = task([
+      { id: "a", name: "女仆", paths: ["/comic/001.jpg", "/comic/002.jpg"], numbered: true },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg"], numbered: true },
+    ]);
+    const sub = buildChapterTask(t, t.chapters[1]);
+    expect(sub?.title).toBe("海贼王-2. 第二话");
+    expect(selectionChapterImpact(t.chapters, ["/comic/002.jpg"])).toEqual([
+      { name: "1. 女仆", moved: 1, emptied: false },
+    ]);
+  });
+});
+
+describe("合并话", () => {
+  const make = () =>
+    task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/003.jpg"], autoName: true },
+      { id: "b", name: "第二话", paths: ["/comic/002.jpg", "/comic/004.jpg"] },
+      { id: "c", name: "第三话", paths: ["/comic/005.jpg", "/comic/006.jpg"] },
+    ]);
+
+  it("合并后保留目标话位置与名称，页面按整本页序合并，其他被合并话移除", () => {
+    const t = make();
+    const next = mergeChapters(t.chapters, t.pages, "a", ["b", "c"], "合订");
+    expect(next?.map((c) => c.id)).toEqual(["a"]);
+    const merged = next![0];
+    expect(merged.name).toBe("合订");
+    expect(merged.paths).toEqual([
+      "/comic/001.jpg",
+      "/comic/002.jpg",
+      "/comic/003.jpg",
+      "/comic/004.jpg",
+      "/comic/005.jpg",
+      "/comic/006.jpg",
+    ]);
+    // 合并结果视为自定义话名
+    expect(merged.autoName).toBeUndefined();
+    // 未分组页与整本页序不变
+    expect(unassignedPages(t.pages, next!)).toEqual([]);
+  });
+
+  it("目标话在中间时保留原位置，未参与的话顺序不变", () => {
+    const t = make();
+    const next = mergeChapters(t.chapters, t.pages, "b", ["a"], "第一话");
+    expect(next?.map((c) => c.id)).toEqual(["b", "c"]);
+    expect(next![0].name).toBe("第一话");
+    expect(next![0].paths).toEqual([
+      "/comic/001.jpg",
+      "/comic/002.jpg",
+      "/comic/003.jpg",
+      "/comic/004.jpg",
+    ]);
+  });
+
+  it("继承序号前缀状态，支持空话参与合并", () => {
+    const t = task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg"], numbered: true },
+      { id: "b", name: "空话", paths: [] },
+    ]);
+    const next = mergeChapters(t.chapters, t.pages, "b", ["a"], "空话");
+    expect(next?.map((c) => c.id)).toEqual(["b"]);
+    expect(next![0].numbered).toBe(true);
+    expect(next![0].paths).toEqual(["/comic/001.jpg"]);
+    expect(chapterDisplayName(next!, next![0])).toBe("1. 空话");
+
+    const bothEmpty = task([
+      { id: "e1", name: "甲", paths: [] },
+      { id: "e2", name: "乙", paths: [] },
+    ]);
+    const mergedEmpty = mergeChapters(bothEmpty.chapters, bothEmpty.pages, "e1", ["e2"], "甲乙");
+    expect(mergedEmpty).toHaveLength(1);
+    expect(mergedEmpty![0].paths).toEqual([]);
+  });
+
+  it("普通合并清除目标话原有的自动命名标记", () => {
+    const t = make();
+    const next = mergeChapters(t.chapters, t.pages, "a", ["b"], "第一话");
+    expect(next![0].autoName).toBeUndefined();
+  });
+
+  it("参数无效时返回 null（未选其他话 / 名称为空 / 目标不存在）", () => {
+    const t = make();
+    expect(mergeChapters(t.chapters, t.pages, "a", [], "合并")).toBeNull();
+    expect(mergeChapters(t.chapters, t.pages, "a", ["a"], "合并")).toBeNull();
+    expect(mergeChapters(t.chapters, t.pages, "a", ["b"], "   ")).toBeNull();
+    expect(mergeChapters(t.chapters, t.pages, "missing", ["a"], "合并")).toBeNull();
+  });
+
+  it("新建话前的存活话名排除将被移空的话", () => {
+    const t = make();
+    expect(survivingChapterNamesAfterCreate(t.chapters, ["/comic/002.jpg", "/comic/004.jpg"]))
+      .toEqual(["第一话", "第三话"]);
+    expect(survivingChapterNamesAfterCreate(t.chapters, ["/comic/001.jpg"])).toEqual([
+      "第一话",
+      "第二话",
+      "第三话",
+    ]);
+    const withEmpty = task([
+      { id: "a", name: "甲", paths: ["/comic/001.jpg"] },
+      { id: "e", name: "空话", paths: [] },
+    ]);
+    expect(survivingChapterNamesAfterCreate(withEmpty.chapters, ["/comic/001.jpg"])).toEqual([
+      "空话",
+    ]);
   });
 });

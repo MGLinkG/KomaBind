@@ -193,7 +193,40 @@ describe("运行时切换与文案翻译", () => {
     expect(chapterNumberFromName("Kapitel 6")).toBe(6);
     expect(chapterNumberFromName("Capítulo 7")).toBe(7);
     expect(chapterNumberFromName("제8화")).toBe(8);
+    expect(chapterNumberFromName("章 9")).toBe(9);
+    expect(chapterNumberFromName("10장")).toBe(10);
     expect(chapterNumberFromName("外传")).toBeNull();
+  });
+
+  it("各语言默认话名在已有默认话或自定义名话后正确递增", () => {
+    setLanguagePref("en");
+    expect(
+      defaultChapterName([{ name: "Chapter 1" }, { name: "Bonus" }]),
+    ).toBe("Chapter 2");
+    setLanguagePref("zh-hant");
+    expect(defaultChapterName([{ name: "第一話" }, { name: "番外" }])).toBe(
+      "第二話",
+    );
+    setLanguagePref("ja");
+    expect(defaultChapterName([{ name: "章 1" }, { name: "おまけ" }])).toBe(
+      "章 2",
+    );
+    setLanguagePref("ko");
+    expect(defaultChapterName([{ name: "1장" }, { name: "번외" }])).toBe(
+      "2장",
+    );
+    setLanguagePref("fr");
+    expect(
+      defaultChapterName([{ name: "Chapitre 1" }, { name: "Bonus" }]),
+    ).toBe("Chapitre 2");
+    setLanguagePref("de");
+    expect(
+      defaultChapterName([{ name: "Kapitel 1" }, { name: "Bonus" }]),
+    ).toBe("Kapitel 2");
+    setLanguagePref("es");
+    expect(
+      defaultChapterName([{ name: "Capítulo 1" }, { name: "Extra" }]),
+    ).toBe("Capítulo 2");
   });
 
   it("页码范围标签随语言切换", () => {

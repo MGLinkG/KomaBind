@@ -58,7 +58,7 @@ impl ComicTask {
 }
 
 /// 打包选项（两个关键开关）。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PackOptions {
     /// 补零重命名：001、002…，避免字典序把第 10 页排到第 2 页前。

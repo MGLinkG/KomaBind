@@ -55,11 +55,23 @@ export function parseChapterNumber(raw: string): number | null {
   return null;
 }
 
-/** 从话名「第 X 话/話」「제 X 화」「Chapter/Chapitre/Kapitel/Capítulo N」中解析序号；不符合格式返回 null。 */
+/** 从话名「第 X 话/話」「第 X 章」「X장」「제 X 화」「Chapter/Chapitre/Kapitel/Capítulo N」中解析序号；不符合格式返回 null。 */
 export function chapterNumberFromName(name: string): number | null {
   const s = name.trim();
   const zhLike = s.match(/^第\s*(.+?)\s*[话話]$/);
   if (zhLike) return parseChapterNumber(zhLike[1]);
+  // 日语默认模板「章 N」
+  const ja = s.match(/^章\s*(\d{1,4})$/);
+  if (ja) {
+    const n = Number(ja[1]);
+    return n > 0 ? n : null;
+  }
+  // 韩语默认模板「N장」
+  const koDefault = s.match(/^(\d{1,4})\s*장$/);
+  if (koDefault) {
+    const n = Number(koDefault[1]);
+    return n > 0 ? n : null;
+  }
   const ko = s.match(/^제\s*(\d{1,4})\s*화$/);
   if (ko) {
     const n = Number(ko[1]);
@@ -88,8 +100,74 @@ export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
     const n = chapterNumberFromName(c.name);
     if (n !== null && n > max) max = n;
   }
-  const next = Math.max(max, chapters.length) + 1;
-  return autoChapterName(next);
+  // 自定义名不占号：仅按已有可解析的最大序号递增，不再用话数量兜底（否则含自定义话时会多跳号）
+  return autoChapterName(max + 1);
+}
+
+/** 话名前的序号前缀：`1. `（从 1 起，不补零）；未启用编号时返回空串。 */
+export function chapterNumberPrefix(index: number, numbered?: boolean): string {
+  return numbered ? `${index + 1}. ` : "";
+}
+
+/** 按位置拼接带序号前缀的展示名；未启用编号时原样返回 name。 */
+export function withChapterNumberPrefix(
+  index: number,
+  name: string,
+  numbered?: boolean,
+): string {
+  return `${chapterNumberPrefix(index, numbered)}${name}`;
+}
+
+/**
+ * 话在当前任务中的展示名：启用序号前缀时按当前列表位置拼成「1. 原名」，
+ * 否则返回原名。列表顺序变化后前缀自动更新；话不在列表中时退回原名。
+ */
+export function chapterDisplayName(
+  chapters: readonly Pick<Chapter, "id">[],
+  chapter: Pick<Chapter, "id" | "name" | "numbered">,
+): string {
+  if (!chapter.numbered) return chapter.name;
+  const index = chapters.findIndex((c) => c.id === chapter.id);
+  return index >= 0 ? withChapterNumberPrefix(index, chapter.name, true) : chapter.name;
+}
+
+/** 任务是否已启用话序号前缀（添加/移除统一作用于全部话）。 */
+export function hasChapterNumbering(
+  chapters: readonly Pick<Chapter, "numbered">[],
+): boolean {
+  return chapters.some((c) => c.numbered);
+}
+
+/** 添加/移除全部话序号前缀的结果。 */
+export interface ChapterNumberingResult {
+  chapters: Chapter[];
+  /** 标记实际发生变化的话数；为 0 时 chapters 返回原数组引用 */
+  changedCount: number;
+}
+
+/**
+ * 为全部话添加或移除序号前缀标记：只改展示前缀、不改 name；
+ * 全部话已处于目标状态时返回原数组引用，便于调用方跳过更新与提示。
+ */
+export function setChapterNumbering(
+  chapters: Chapter[],
+  enabled: boolean,
+): ChapterNumberingResult {
+  let changedCount = 0;
+  const next = chapters.map((c) => {
+    if (enabled) {
+      if (c.numbered) return c;
+      changedCount += 1;
+      return { ...c, numbered: true };
+    }
+    if (!c.numbered) return c;
+    changedCount += 1;
+    const { numbered: _omitted, ...rest } = c;
+    return rest;
+  });
+  return changedCount > 0
+    ? { chapters: next, changedCount }
+    : { chapters, changedCount: 0 };
 }
 
 /** 生成话的唯一 id。 */
@@ -168,7 +246,15 @@ export function addChapter(
     }
     cleaned.push(c);
   }
-  return [...cleaned, { ...chapter, name: chapter.name.trim(), paths: normalizedPaths }];
+  // 已启用序号前缀时，新话继承编号状态（保持全部话连续编号）；未启用则不带标记
+  const numbered = chapter.numbered ?? chapters.some((c) => c.numbered);
+  const next: Chapter = {
+    ...chapter,
+    name: chapter.name.trim(),
+    paths: normalizedPaths,
+  };
+  if (numbered) next.numbered = true;
+  return [...cleaned, next];
 }
 
 /** 手动重命名话：改名后视为自定义名（清除自动命名标记），不再参与排序后的自动编号。 */
@@ -224,6 +310,73 @@ export function reorderChapters(
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+/**
+ * 合并若干话到目标话：
+ * - 结果保留在目标话原位置（id 沿用目标话），其他被合并话移除；
+ * - 页面取目标话与各被合并话的并集，统一按整本页序排列（忽略已不在页序中的路径）；
+ * - 结果话名使用传入名称（调用方负责重名检查与自动后缀）；
+ * - 参与合并的任一方启用了序号前缀时，结果话继承编号状态；合并结果视为自定义话名（清除 autoName）。
+ * 目标话不存在、未选择其他话或名称为空时返回 null。
+ */
+export function mergeChapters(
+  chapters: Chapter[],
+  pages: PageImage[],
+  targetId: string,
+  sourceIds: readonly string[],
+  name: string,
+): Chapter[] | null {
+  const target = chapters.find((c) => c.id === targetId);
+  const trimmed = name.trim();
+  if (!target || !trimmed) return null;
+  const sourceSet = new Set(sourceIds.filter((id) => id !== targetId));
+  if (sourceSet.size === 0) return null;
+  const selected = chapters.filter(
+    (c) => c.id === targetId || sourceSet.has(c.id),
+  );
+  if (selected.length < 2) return null;
+
+  const mergedPathSet = new Set<string>();
+  for (const chapter of selected) {
+    for (const path of chapter.paths) mergedPathSet.add(path);
+  }
+  const mergedPaths = pages
+    .filter((p) => mergedPathSet.has(p.path))
+    .map((p) => p.path);
+
+  const numbered = selected.some((c) => c.numbered);
+  const { autoName: _autoName, ...base } = target;
+  const merged: Chapter = {
+    ...base,
+    name: trimmed,
+    paths: mergedPaths,
+  };
+  if (numbered) merged.numbered = true;
+  else delete merged.numbered;
+
+  const next: Chapter[] = [];
+  for (const chapter of chapters) {
+    if (chapter.id === targetId) next.push(merged);
+    else if (!sourceSet.has(chapter.id)) next.push(chapter);
+  }
+  return next;
+}
+
+/**
+ * 创建新话（从其他话移入 paths）后仍保留的话名列表：
+ * 仅用于在新建前检查话名重复；会被移空自动删除的话不参与比较。
+ */
+export function survivingChapterNamesAfterCreate(
+  chapters: Chapter[],
+  movingPaths: Iterable<string>,
+): string[] {
+  const moving = new Set(movingPaths);
+  return chapters
+    .filter(
+      (c) => c.paths.length === 0 || c.paths.some((p) => !moving.has(p)),
+    )
+    .map((c) => c.name);
 }
 
 export function removeChapter(chapters: Chapter[], id: string): Chapter[] {
@@ -293,7 +446,7 @@ export function buildChapterTask(task: ComicTask, chapter: Chapter): ComicTask |
   return {
     ...task,
     id: `${task.id}::${chapter.id}`,
-    title: `${task.title}-${chapter.name}`,
+    title: `${task.title}-${chapterDisplayName(task.chapters, chapter)}`,
     pages,
     chapters: [],
   };
@@ -492,7 +645,11 @@ export function selectionChapterImpact(
   for (const c of chapters) {
     const moved = c.paths.filter((p) => selected.has(p)).length;
     if (moved === 0) continue;
-    impacts.push({ name: c.name, moved, emptied: moved === c.paths.length });
+    impacts.push({
+      name: chapterDisplayName(chapters, c),
+      moved,
+      emptied: moved === c.paths.length,
+    });
   }
   return impacts;
 }

@@ -30,6 +30,11 @@ export interface Chapter {
    * 仅该标记为 true 的话会在拖拽排序后被自动重新编号；手动改名后清除。
    */
   autoName?: boolean;
+  /**
+   * 是否启用序号前缀：为 true 时展示名按当前列表顺序拼成「1. 原名」，
+   * 仅影响展示与导出，不改动 name；排序/增删话后序号自动跟随位置更新。
+   */
+  numbered?: boolean;
 }
 
 export interface ComicTask {
@@ -43,6 +48,11 @@ export interface ComicTask {
   sourceDir: string | null;
   /** 分话分组（仅前端内存态，不参与后端打包数据的序列化） */
   chapters: Chapter[];
+  /**
+   * 从 CBZ 导入时的原 CBZ 文件路径（仅前端内存态，后端序列化会忽略该字段）。
+   * 存在时任务可「覆盖原 CBZ」：按当前页序与打包选项写回原文件。
+   */
+  sourceCbz?: string;
 }
 
 export interface PackOptions {

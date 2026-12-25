@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { dateLocale, useT } from "@/i18n";
 import {
   downloadPercent,
   formatDownloadProgress,
-  isWindowsPlatform,
+  type UpdateErrorStage,
   type UpdateInfo,
   type UpdateState,
 } from "@/lib/updater";
@@ -12,10 +12,11 @@ import appLogo from "@/assets/KomaBind-icon.png";
 
 interface StartupUpdateDialogProps {
   open: boolean;
-  /** 更新状态：available / downloading / ready / error（带版本信息）时展示对应内容。 */
+  /** 更新状态：available / downloading / downloaded / installing / ready / error（带版本信息）时展示对应内容。 */
   state: UpdateState;
-  /** 当前未导出的任务数：重启前再次确认，避免丢失任务。 */
+  /** 当前任务数：下载完成与重启前用于说明任务会保存并恢复。 */
   taskCount?: number;
+  onDownload: () => void;
   onInstall: () => void;
   onRelaunch: () => void;
   /** 关闭弹窗（稍后 / 后台下载）：本次启动不再弹出，更新可在设置页继续。 */
@@ -35,6 +36,8 @@ function updateInfoOf(state: UpdateState): UpdateInfo | undefined {
   switch (state.status) {
     case "available":
     case "downloading":
+    case "downloaded":
+    case "installing":
     case "ready":
       return state.info;
     case "error":
@@ -44,16 +47,22 @@ function updateInfoOf(state: UpdateState): UpdateInfo | undefined {
   }
 }
 
+/** 失败阶段：下载 / 安装 / 重启（缺省按下载失败处理）。 */
+function errorStageOf(state: UpdateState): UpdateErrorStage {
+  if (state.status === "error" && state.info) return state.stage ?? "download";
+  return "download";
+}
+
 /**
  * 启动更新提示弹窗：每次启动静默检测到新版本后、在欢迎弹窗关闭后弹出。
- * 展示新版本号、当前版本、发布日期与更新说明，可直接在应用内下载安装并显示进度；
- * 安装完成后提示重启（macOS）或等待安装器自动重启（Windows），失败时提供重试与发布页入口。
- * 「稍后」或右上角关闭后本次启动不再弹出，设置按钮角标与「设置 → 更新」入口保留。
+ * 展示新版本号、当前版本、发布日期与更新说明；先在后台下载并校验更新包（不退出、可继续处理任务），
+ * 下载完成后由用户点击「重启并安装」，重启前应用会自动保存当前任务并在重启后恢复。
  */
 export default function StartupUpdateDialog({
   open,
   state,
   taskCount = 0,
+  onDownload,
   onInstall,
   onRelaunch,
   onLater,
@@ -61,28 +70,29 @@ export default function StartupUpdateDialog({
   onOpenReleases,
 }: StartupUpdateDialogProps) {
   const t = useT();
-  const [confirmRelaunch, setConfirmRelaunch] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const info = updateInfoOf(state);
   const downloading = state.status === "downloading";
+  const installing = state.status === "installing";
+  /** 下载 / 安装进行中不允许按 Esc 关闭，避免误触打断流程。 */
+  const locked = downloading || installing;
   const onLaterRef = useRef(onLater);
   onLaterRef.current = onLater;
 
-  // 每次打开重置重启确认；首次打开聚焦主操作按钮，回车即可开始更新。
+  // 每次打开聚焦主操作按钮，回车即可执行主操作。
   useEffect(() => {
     if (!open) return;
-    setConfirmRelaunch(false);
     primaryRef.current?.focus();
-  }, [open, info?.version]);
+  }, [open, info?.version, state.status]);
 
-  // 键盘处理：Esc 关闭（下载/安装中不响应，避免误关）；Tab 在弹窗内循环。
+  // 键盘处理：Esc 关闭（下载 / 安装中不响应）；Tab 在弹窗内循环。
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        if (!downloading) onLaterRef.current();
+        if (!locked) onLaterRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -104,20 +114,27 @@ export default function StartupUpdateDialog({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, downloading]);
+  }, [open, locked]);
 
   if (!open || !info) return null;
 
+  const errorStage = errorStageOf(state);
   const title =
     state.status === "available"
       ? t("发现新版本 v{{version}}", { version: info.version })
       : state.status === "downloading"
-        ? state.installing
-          ? t("正在安装更新…")
-          : t("正在下载 v{{version}}…", { version: info.version })
-        : state.status === "ready"
-          ? t("✓ 更新已安装，重启后生效")
-          : t("更新安装失败");
+        ? t("正在下载 v{{version}}…", { version: info.version })
+        : state.status === "downloaded"
+          ? t("v{{version}} 已下载并校验完成", { version: info.version })
+          : state.status === "installing"
+            ? t("正在安装更新并重启…")
+            : state.status === "ready"
+              ? t("✓ 更新已安装，重启后生效")
+              : errorStage === "relaunch"
+                ? t("更新已安装，但自动重启失败")
+                : errorStage === "install"
+                  ? t("更新安装失败")
+                  : t("更新下载失败");
 
   return (
     <div className="startup-update-overlay" role="presentation">
@@ -162,15 +179,17 @@ export default function StartupUpdateDialog({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            className="startup-update-close"
-            onClick={onLater}
-            aria-label={downloading ? t("后台下载") : t("关闭")}
-            title={downloading ? t("后台下载") : t("关闭（Esc）")}
-          >
-            <CloseIcon size={15} />
-          </button>
+          {!installing && (
+            <button
+              type="button"
+              className="startup-update-close"
+              onClick={onLater}
+              aria-label={downloading ? t("后台下载") : t("关闭")}
+              title={downloading ? t("后台下载") : t("关闭（Esc）")}
+            >
+              <CloseIcon size={15} />
+            </button>
+          )}
         </header>
 
         {state.status === "error" ? (
@@ -186,9 +205,86 @@ export default function StartupUpdateDialog({
         {state.status === "available" && (
           <>
             <p className="startup-update-desc">
-              {isWindowsPlatform()
-                ? t("下载完成后会自动退出并完成安装，随后自动重启应用。")
-                : t("下载完成后会自动校验签名并安装，完成后由你决定何时重启。")}
+              {t(
+                "先下载并校验更新包，不会自动退出；下载完成后可继续处理任务，由你决定何时重启安装。",
+              )}
+            </p>
+            <footer className="startup-update-foot">
+              <button type="button" className="btn btn-ghost" onClick={onLater}>
+                {t("稍后")}
+              </button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="link-btn"
+                onClick={onOpenSettings}
+              >
+                {t("查看更新详情")}
+              </button>
+              <button
+                ref={primaryRef}
+                type="button"
+                className="btn btn-primary"
+                onClick={onDownload}
+              >
+                {t("下载更新")}
+              </button>
+            </footer>
+          </>
+        )}
+
+        {state.status === "downloading" && (
+          <>
+            <div
+              className="update-progress"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={
+                downloadPercent(state.downloaded, state.total) ?? undefined
+              }
+            >
+              <span
+                style={{
+                  width: `${
+                    downloadPercent(state.downloaded, state.total) ?? 0
+                  }%`,
+                }}
+              />
+            </div>
+            <div className="startup-update-progress-text">
+              {formatDownloadProgress(state.downloaded, state.total)}
+            </div>
+            <p className="startup-update-desc">
+              {t(
+                "更新包正在后台下载并校验，期间可继续处理任务；完成后不会自动退出，由你决定何时重启安装。",
+              )}
+            </p>
+            <footer className="startup-update-foot">
+              <span className="spacer" />
+              <button
+                ref={primaryRef}
+                type="button"
+                className="btn btn-ghost"
+                onClick={onLater}
+              >
+                {t("后台下载")}
+              </button>
+            </footer>
+          </>
+        )}
+
+        {state.status === "downloaded" && (
+          <>
+            <p className="startup-update-desc">
+              {taskCount > 0
+                ? t(
+                    "更新包已下载并校验完成，可继续处理任务；点击「重启并安装」后应用会先自动保存当前 {{n}} 个任务，重启后自动恢复。",
+                    { n: taskCount },
+                  )
+                : t(
+                    "更新包已下载并校验完成，可继续处理任务；点击「重启并安装」后应用会自动重启，当前任务会自动保存并在重启后恢复。",
+                  )}
             </p>
             <footer className="startup-update-foot">
               <button type="button" className="btn btn-ghost" onClick={onLater}>
@@ -208,57 +304,21 @@ export default function StartupUpdateDialog({
                 className="btn btn-primary"
                 onClick={onInstall}
               >
-                {t("立即更新")}
+                {t("重启并安装")}
               </button>
             </footer>
           </>
         )}
 
-        {state.status === "downloading" && (
+        {state.status === "installing" && (
           <>
-            {!state.installing && (
-              <>
-                <div
-                  className="update-progress"
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={
-                    downloadPercent(state.downloaded, state.total) ?? undefined
-                  }
-                >
-                  <span
-                    style={{
-                      width: `${
-                        downloadPercent(state.downloaded, state.total) ?? 0
-                      }%`,
-                    }}
-                  />
-                </div>
-                <div className="startup-update-progress-text">
-                  {formatDownloadProgress(state.downloaded, state.total)}
-                </div>
-              </>
-            )}
             <p className="startup-update-desc">
-              {isWindowsPlatform()
-                ? t(
-                    "下载完成后将自动退出应用并安装，安装完成后会自动重启，请勿关闭窗口。",
-                  )
-                : t(
-                    "下载完成后会自动校验签名并安装，完成后由你决定何时重启。",
-                  )}
+              {t(
+                "当前任务已自动保存，重启完成后会自动恢复；请勿关闭应用或强制退出。",
+              )}
             </p>
             <footer className="startup-update-foot">
               <span className="spacer" />
-              <button
-                ref={primaryRef}
-                type="button"
-                className="btn btn-ghost"
-                onClick={onLater}
-              >
-                {t("后台下载")}
-              </button>
             </footer>
           </>
         )}
@@ -266,59 +326,30 @@ export default function StartupUpdateDialog({
         {state.status === "ready" && (
           <>
             <p className="startup-update-desc">
-              {t("v{{version}} 已替换当前版本，当前运行的仍是旧版本。", {
-                version: info.version,
-              })}
+              {t(
+                "v{{version}} 已替换当前版本，当前运行的仍是旧版本。重启前会先保存当前任务，重启后自动恢复。",
+                { version: info.version },
+              )}
             </p>
-            {confirmRelaunch ? (
-              <div className="update-confirm">
-                <div className="update-confirm-text">
-                  {t(
-                    "当前有 {{n}} 本任务未导出，重启会丢失这些任务及页序、分话调整。仍要立即重启吗？",
-                    { n: taskCount },
-                  )}
-                </div>
-                <div className="update-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setConfirmRelaunch(false)}
-                  >
-                    {t("取消")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={onRelaunch}
-                  >
-                    {t("仍要重启")}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <footer className="startup-update-foot">
-                <button type="button" className="btn btn-ghost" onClick={onLater}>
-                  {t("稍后")}
-                </button>
-                <span className="spacer" />
-                {taskCount > 0 && (
-                  <span className="startup-update-hint">
-                    {t("重启前会再次确认，避免丢失当前任务")}
-                  </span>
-                )}
-                <button
-                  ref={primaryRef}
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    if (taskCount > 0) setConfirmRelaunch(true);
-                    else onRelaunch();
-                  }}
-                >
-                  {t("立即重启")}
-                </button>
-              </footer>
-            )}
+            <footer className="startup-update-foot">
+              <button type="button" className="btn btn-ghost" onClick={onLater}>
+                {t("稍后")}
+              </button>
+              <span className="spacer" />
+              {taskCount > 0 && (
+                <span className="startup-update-hint">
+                  {t("重启前会自动保存 {{n}} 个任务", { n: taskCount })}
+                </span>
+              )}
+              <button
+                ref={primaryRef}
+                type="button"
+                className="btn btn-primary"
+                onClick={onRelaunch}
+              >
+                {t("立即重启")}
+              </button>
+            </footer>
           </>
         )}
 
@@ -335,9 +366,19 @@ export default function StartupUpdateDialog({
               ref={primaryRef}
               type="button"
               className="btn btn-primary"
-              onClick={onInstall}
+              onClick={
+                errorStage === "relaunch"
+                  ? onRelaunch
+                  : errorStage === "install"
+                    ? onInstall
+                    : onDownload
+              }
             >
-              {t("重试下载安装")}
+              {errorStage === "relaunch"
+                ? t("重试重启")
+                : errorStage === "install"
+                  ? t("重试安装")
+                  : t("重试下载")}
             </button>
           </footer>
         )}

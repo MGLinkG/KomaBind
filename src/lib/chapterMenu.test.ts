@@ -3,6 +3,7 @@ import {
   availableMoveTargets,
   hasChapterOwnership,
   resolveContextPaths,
+  shouldDismissMenuOnScroll,
 } from "./chapterMenu";
 import type { Chapter } from "@/types";
 
@@ -106,5 +107,26 @@ describe("分话右键菜单：移出话可用性", () => {
 
   it("包含任一已分话页面时可用", () => {
     expect(hasChapterOwnership(["b", "d"], ownerByPath)).toBe(true);
+  });
+});
+
+describe("右键菜单滚动收起判定", () => {
+  const targetInsideMenu = {
+    closest: (selector: string) => (selector === ".ctx-menu" ? {} : null),
+  };
+  const targetOutside = { closest: () => null };
+
+  it("菜单内部滚动（子菜单滚轮与滚动条）不收起菜单", () => {
+    expect(shouldDismissMenuOnScroll(targetInsideMenu)).toBe(false);
+  });
+
+  it("菜单外部的页面滚动仍收起菜单", () => {
+    expect(shouldDismissMenuOnScroll(targetOutside)).toBe(true);
+  });
+
+  it("window / document 等无 closest 的滚动目标收起菜单", () => {
+    expect(shouldDismissMenuOnScroll(null)).toBe(true);
+    expect(shouldDismissMenuOnScroll(undefined)).toBe(true);
+    expect(shouldDismissMenuOnScroll({})).toBe(true);
   });
 });

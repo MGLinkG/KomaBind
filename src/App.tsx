@@ -16,6 +16,7 @@ import RecycleBinDialog from "@/components/RecycleBinDialog";
 import ExitConfirmDialog from "@/components/ExitConfirmDialog";
 import FilesRemovedDialog from "@/components/FilesRemovedDialog";
 import ExportChapterDialog from "@/components/ExportChapterDialog";
+import NameConflictDialog from "@/components/NameConflictDialog";
 import {
   CreateSourceDialog,
   TaskNameDialog,
@@ -25,7 +26,11 @@ import {
   AddSourceDialog,
   FolderAddPreviewDialog,
 } from "@/components/AddImagesDialog";
-import { GearIcon, ImageIcon, ScanIcon } from "@/components/Icons";
+import {
+  CbzImportPreviewDialog,
+  CbzOverwriteDialog,
+} from "@/components/CbzImportDialog";
+import { ArchiveIcon, GearIcon, ImageIcon, ScanIcon } from "@/components/Icons";
 import {
   DEFAULT_SORT,
   isValidSortState,
@@ -35,33 +40,53 @@ import {
 } from "@/components/SortMenu";
 import {
   classifyDropPaths,
+  clearWorkspace,
   collectFolderImports,
   collectPages,
   createTask,
   hideToTray,
+  importCbz,
+  inspectCbz,
+  loadWorkspace,
   packBatch,
   packCbz,
+  pickCbzPaths,
   pickDirectory,
   pickFolders,
   pickImportPaths,
   pickSavePath,
+  pruneWorkspaceImports,
   quitApp,
+  renameCbzFiles,
   renamePage,
+  saveWorkspace,
   scanDirectory,
   setTrayMenu,
   sortPages,
+  type CbzPreview,
   type FolderImport,
 } from "@/lib/api";
 import { planAppendImages, type AppendChapterGroup } from "@/lib/addImages";
 import {
+  cbzAppendGroups,
+  cbzChaptersFromGroups,
+  cbzDefaultTitle,
+  classifyDropKind,
+  type CbzImportConfirmOptions,
+  type DropKind,
+} from "@/lib/cbzImport";
+import {
   addChapter,
   buildChapterTask,
+  chapterDisplayName,
   chapterFileStem,
   countUsableChapters,
   defaultChapterName,
   hasUsableChapters,
+  mergeChapters,
   movePagesBetweenChapters,
   newChapterId,
+  pagesOfChapter,
   planTaskExport,
   removeChapter as removeChapterFromList,
   removePathsFromChapters,
@@ -69,8 +94,11 @@ import {
   renamePathInChapters,
   renumberAutoChapters,
   reorderChapters,
+  setChapterNumbering,
+  survivingChapterNamesAfterCreate,
   type ChapterMoveTarget,
 } from "@/lib/chapters";
+import { hasNameConflict } from "@/lib/nameConflicts";
 import { useAppearance } from "@/lib/appearance";
 import {
   basename,
@@ -88,6 +116,13 @@ import {
   type RecycleEntry,
 } from "@/lib/recycleBin";
 import { usePersistentState } from "@/lib/storage";
+import {
+  buildWorkspaceSnapshot,
+  collectReferencedPagePaths,
+  DEFAULT_WORKSPACE_AUTO_SAVE,
+  WORKSPACE_AUTO_SAVE_KEY,
+  WORKSPACE_SAVE_DEBOUNCE_MS,
+} from "@/lib/workspace";
 import { dismissToast, enqueueToast } from "@/lib/toastQueue";
 import {
   CHAPTER_VIEWER_SCOPE_KEY,
@@ -139,13 +174,43 @@ interface PendingCreate extends CreatePreview {
   sourceDir: string | null;
 }
 
+/** CBZ 导入待确认数据：create = 每本导入为独立任务；append = 解压后追加到指定任务末尾。 */
+interface PendingCbzImport {
+  mode: "create" | "append";
+  taskId: string | null;
+  previews: CbzPreview[];
+}
+
+/** 启动恢复提示：恢复的任务 id（供「放弃恢复」精准移除）与缺失统计。 */
+interface RestoreNotice {
+  ids: string[];
+  tasks: number;
+  missing: number;
+  dropped: number;
+}
+
+/** 名称重复冲突弹窗的当前请求：resolve 由 <NameConflictDialog> 回调。 */
+interface NameConflictRequest {
+  kind: "task" | "chapter";
+  /** 冲突的当前名称（用于提示已存在同名对象） */
+  name: string;
+  /** 同级已有名称列表（不含自身 / 已参与合并的话） */
+  existingNames: string[];
+}
+
+/** 默认打包选项（补零重命名 + 写入 ComicInfo.xml）。 */
+const DEFAULT_PACK_OPTIONS: PackOptions = {
+  padZeroes: true,
+  writeComicinfo: true,
+};
+
 /** 拖拽悬停遮罩的类型：按拖入内容提示松开后将触发的行为。 */
-type DragKind = "unknown" | "folder" | "images" | "mixed" | "other";
+type DragKind = DropKind;
 
 const DROP_HINTS: Record<DragKind, { title: TKey; desc: TKey }> = {
   unknown: {
     title: "松开以导入",
-    desc: "文件夹按「扫描文件夹」处理，图片将新建任务",
+    desc: "文件夹按「扫描文件夹」处理，图片新建任务，CBZ 导入为任务",
   },
   folder: {
     title: "松开以扫描文件夹",
@@ -155,13 +220,17 @@ const DROP_HINTS: Record<DragKind, { title: TKey; desc: TKey }> = {
     title: "松开以创建任务",
     desc: "把图片合并为一本，松开后可确认任务名",
   },
+  cbz: {
+    title: "松开以导入 CBZ",
+    desc: "每个 CBZ 导入为一个任务，松开后可确认页序与分话",
+  },
   mixed: {
     title: "松开以导入",
-    desc: "文件夹按「扫描文件夹」处理，图片将新建任务",
+    desc: "文件夹按「扫描文件夹」处理，图片新建任务，CBZ 导入为任务",
   },
   other: {
-    title: "仅支持文件夹或图片",
-    desc: "支持 jpg / png / webp / gif / bmp 图片，拖入文件夹则扫描整库",
+    title: "仅支持文件夹、图片或 CBZ",
+    desc: "支持 jpg / png / webp / gif / bmp 图片与 .cbz 漫画包，拖入文件夹则扫描整库",
   },
 };
 
@@ -176,10 +245,20 @@ export default function App() {
   const { language } = useLanguage();
   const [tasks, setTasks] = useState<ComicTask[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [options, setOptions] = useState<PackOptions>({
-    padZeroes: true,
-    writeComicinfo: true,
-  });
+  const [options, setOptions] = useState<PackOptions>(DEFAULT_PACK_OPTIONS);
+  // 任务工作区自动保存 / 启动恢复开关（偏好持久化于 localStorage）
+  const [rawWorkspaceAutoSave, setRawWorkspaceAutoSave] = usePersistentState<boolean>(
+    WORKSPACE_AUTO_SAVE_KEY,
+    DEFAULT_WORKSPACE_AUTO_SAVE,
+  );
+  const workspaceAutoSave =
+    typeof rawWorkspaceAutoSave === "boolean"
+      ? rawWorkspaceAutoSave
+      : DEFAULT_WORKSPACE_AUTO_SAVE;
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  /** 最近一次自动保存完成时间（ms）；null 表示当前没有已保存快照 */
+  const [workspaceSavedAt, setWorkspaceSavedAt] = useState<number | null>(null);
+  const [restoreNotice, setRestoreNotice] = useState<RestoreNotice | null>(null);
   const [busy, setBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -211,7 +290,14 @@ export default function App() {
   const [addSourceOpen, setAddSourceOpen] = useState(false);
   /** 从文件夹添加的待确认结果（null 表示未打开预览） */
   const [pendingFolderAdd, setPendingFolderAdd] = useState<FolderImport[] | null>(null);
+  /** CBZ 导入的待确认预览（null 表示未打开弹窗） */
+  const [pendingCbzImport, setPendingCbzImport] = useState<PendingCbzImport | null>(null);
+  /** 覆盖原 CBZ 的确认弹窗 */
+  const [overwriteCbzOpen, setOverwriteCbzOpen] = useState(false);
   const [pendingCreate, setPendingCreate] = useState<PendingCreate | null>(null);
+  /** 任务 / 话名称重复时弹出的冲突处理弹窗（null 表示未打开） */
+  const [nameConflict, setNameConflict] = useState<NameConflictRequest | null>(null);
+  const conflictResolveRef = useRef<((finalName: string | null) => void) | null>(null);
   // 拖拽导入：悬停遮罩类型（null 表示当前未在拖拽）
   const [dragKind, setDragKind] = useState<DragKind | null>(null);
   // 布局偏好：默认展开任务队列、默认列表视图，且记忆用户选择。
@@ -267,6 +353,23 @@ export default function App() {
   tasksRef.current = tasks;
   const recycleRef = useRef(recycleEntries);
   recycleRef.current = recycleEntries;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const autoSavePrefRef = useRef(workspaceAutoSave);
+  autoSavePrefRef.current = workspaceAutoSave;
+  /** 启动恢复流程结束后才允许自动保存，避免空状态覆盖旧快照 */
+  const workspaceHydratedRef = useRef(false);
+  /** 是否已有任务被保存过：用于区分刚启动空状态与用户把任务删空 */
+  const hadTasksRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const lastSaveErrAtRef = useRef(0);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   // 导入 / 切换任务后立即在后台预热当前任务的全部缩略图，
   // 不再等滚动挂载才请求；切走或移除任务时取消尚未开始的预热。
@@ -307,7 +410,353 @@ export default function App() {
     clearTransient,
     startupPromptVisible,
     dismissStartupPrompt,
+    download: downloadUpdate,
+    installAndRestart: installUpdateAndRestart,
+    relaunchApp: relaunchUpdater,
   } = updater;
+
+  // 供启动恢复与事件回调读取最新 pushToast（不引入额外依赖）
+  const pushToastRef = useRef(pushToast);
+  pushToastRef.current = pushToast;
+
+  // ---------- 命名重名检查 ----------
+  /**
+   * 确保名称不重复：
+   * - 名称不重复时直接返回去空白后的名称；
+   * - 重复时弹出 <NameConflictDialog> 让用户改名，仍不改则自动追加后缀；
+   * - 用户取消弹窗返回 null（调用方放弃本次命名 / 创建）。
+   */
+  const ensureUniqueName = useCallback(
+    (
+      kind: "task" | "chapter",
+      rawName: string,
+      existingNames: readonly string[],
+    ): Promise<string | null> => {
+      const name = rawName.trim();
+      if (!name) return Promise.resolve(null);
+      if (!hasNameConflict(existingNames, name)) return Promise.resolve(name);
+      return new Promise((resolve) => {
+        conflictResolveRef.current = resolve;
+        setNameConflict({ kind, name, existingNames: [...existingNames] });
+      });
+    },
+    [],
+  );
+
+  const finishNameConflict = useCallback((finalName: string | null) => {
+    const resolve = conflictResolveRef.current;
+    conflictResolveRef.current = null;
+    setNameConflict(null);
+    resolve?.(finalName);
+  }, []);
+
+  // ---------- 工作区自动保存 / 启动恢复 ----------
+  /** 自动保存失败提示做节流，避免磁盘异常时连续刷屏 */
+  const reportWorkspaceSaveError = useCallback(
+    (e: unknown) => {
+      const now = Date.now();
+      if (now - lastSaveErrAtRef.current < 5000) return;
+      lastSaveErrAtRef.current = now;
+      pushToast("err", t("自动保存任务失败：{{err}}", { err: String(e) }));
+    },
+    [pushToast, t],
+  );
+
+  /** 立即落盘当前工作区：任务为空时清除快照；自动保存关闭 / 尚未完成启动恢复时不写盘 */
+  const persistWorkspaceNow = useCallback(async (): Promise<void> => {
+    if (!workspaceHydratedRef.current || !autoSavePrefRef.current) return;
+    const currentTasks = tasksRef.current;
+    if (currentTasks.length === 0) {
+      if (hadTasksRef.current) {
+        hadTasksRef.current = false;
+        await clearWorkspace();
+        setWorkspaceSavedAt(null);
+      }
+      return;
+    }
+    hadTasksRef.current = true;
+    const snapshot = buildWorkspaceSnapshot(
+      currentTasks,
+      activeIdRef.current,
+      optionsRef.current,
+    );
+    await saveWorkspace(snapshot);
+    setWorkspaceSavedAt(snapshot.savedAt);
+  }, []);
+
+  /** 快照写入 / 清除串行执行，避免并发请求乱序覆盖 */
+  const queueWorkspaceJob = useCallback(
+    (job: () => Promise<void>): Promise<void> => {
+      const next = saveChainRef.current.catch(() => {}).then(job);
+      saveChainRef.current = next.catch(() => {});
+      return next;
+    },
+    [],
+  );
+
+  const runWorkspaceSave = useCallback(
+    () => queueWorkspaceJob(persistWorkspaceNow),
+    [queueWorkspaceJob, persistWorkspaceNow],
+  );
+
+  const cancelPendingWorkspaceSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }, []);
+
+  /** 取消防抖并等待最新快照写入完成（退出 / 更新重启前调用；失败会抛出以便调用方决定是否继续） */
+  const flushWorkspaceSave = useCallback(async (): Promise<void> => {
+    cancelPendingWorkspaceSave();
+    if (!workspaceHydratedRef.current || !autoSavePrefRef.current) return;
+    await runWorkspaceSave();
+  }, [cancelPendingWorkspaceSave, runWorkspaceSave]);
+
+  // 启动时读取上次保存的工作区并恢复（关闭自动保存时跳过恢复）
+  useEffect(() => {
+    let alive = true;
+    if (!autoSavePrefRef.current) {
+      workspaceHydratedRef.current = true;
+      setWorkspaceReady(true);
+      return;
+    }
+    void (async () => {
+      try {
+        const res = await loadWorkspace();
+        if (!alive) return;
+        const snap = res.snapshot;
+        if (snap && snap.tasks.length > 0) {
+          hadTasksRef.current = true;
+          setTasks(snap.tasks);
+          setActiveId(snap.activeId ?? snap.tasks[0]?.id ?? null);
+          setOptions(snap.options ?? DEFAULT_PACK_OPTIONS);
+          setWorkspaceSavedAt(snap.savedAt || null);
+          setRestoreNotice({
+            ids: snap.tasks.map((task) => task.id),
+            tasks: snap.tasks.length,
+            missing: res.missingPages,
+            dropped: res.droppedTasks,
+          });
+        } else {
+          // 快照里已没有可用任务：清除失效快照，避免每次启动重复扫描缺失文件
+          if (snap) await clearWorkspace().catch(() => {});
+          if (res.missingPages > 0 || res.droppedTasks > 0) {
+            setRestoreNotice({
+              ids: [],
+              tasks: 0,
+              missing: res.missingPages,
+              dropped: res.droppedTasks,
+            });
+          }
+        }
+      } catch (e) {
+        if (alive) {
+          // 读取失败不写盘覆盖旧快照，等待用户操作后再保存新状态
+          pushToastRef.current(
+            "err",
+            tRef.current("读取上次任务失败：{{err}}", { err: String(e) }),
+          );
+        }
+      } finally {
+        if (alive) {
+          workspaceHydratedRef.current = true;
+          setWorkspaceReady(true);
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // 记录「本次运行曾存在任务」：之后任务被删空时才清除旧快照
+  useEffect(() => {
+    if (tasks.length > 0) hadTasksRef.current = true;
+  }, [tasks.length]);
+
+  // 任务 / 选中项 / 打包选项变化后防抖保存（连续拖拽或输入合并为一次写盘）
+  useEffect(() => {
+    if (!workspaceReady || !workspaceAutoSave) return;
+    cancelPendingWorkspaceSave();
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void runWorkspaceSave().catch(reportWorkspaceSaveError);
+    }, WORKSPACE_SAVE_DEBOUNCE_MS);
+    return cancelPendingWorkspaceSave;
+  }, [
+    workspaceReady,
+    workspaceAutoSave,
+    tasks,
+    activeId,
+    options,
+    cancelPendingWorkspaceSave,
+    runWorkspaceSave,
+    reportWorkspaceSaveError,
+  ]);
+
+  /** 放弃恢复：移除本次恢复出的任务并清除快照（保留用户随后新建的任务） */
+  const discardRestoredTasks = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const before = tasksRef.current;
+      const kept = before.filter((task) => !idSet.has(task.id));
+      const removed = before.filter((task) => idSet.has(task.id));
+      if (removed.length > 0) {
+        setTasks(kept);
+        if (activeIdRef.current && idSet.has(activeIdRef.current)) {
+          setActiveId(kept[0]?.id ?? null);
+        }
+      }
+      cancelPendingWorkspaceSave();
+      const keepPaths = collectReferencedPagePaths(kept, recycleRef.current);
+      const removablePaths = collectReferencedPagePaths(removed);
+      void queueWorkspaceJob(async () => {
+        await clearWorkspace();
+        setWorkspaceSavedAt(null);
+        if (removablePaths.length > 0) {
+          await pruneWorkspaceImports(keepPaths, removablePaths).catch(() => {});
+        }
+      }).catch((e) => {
+        pushToast("err", t("清除任务快照失败：{{err}}", { err: String(e) }));
+      });
+      // 仍有保留任务时，随后的自动保存会重新写入新快照
+      if (kept.length === 0) hadTasksRef.current = false;
+      pushToast("ok", t("已放弃恢复上次任务"));
+    },
+    [cancelPendingWorkspaceSave, queueWorkspaceJob, pushToast, t],
+  );
+
+  // 欢迎弹窗与启动更新弹窗关闭后再展示恢复结果，避免提示被遮挡
+  useEffect(() => {
+    if (!restoreNotice || welcomeOpen || startupPromptVisible) return;
+    const notice = restoreNotice;
+    setRestoreNotice(null);
+    if (notice.tasks === 0) {
+      if (notice.missing > 0 || notice.dropped > 0) {
+        pushToast(
+          "err",
+          t("未能恢复上次任务（跳过 {{missing}} 页缺失图片、{{dropped}} 个失效任务）", {
+            missing: notice.missing,
+            dropped: notice.dropped,
+          }),
+        );
+      }
+      return;
+    }
+    const action = {
+      label: t("放弃恢复"),
+      onClick: () => discardRestoredTasks(notice.ids),
+    };
+    if (notice.missing > 0 || notice.dropped > 0) {
+      pushToast(
+        "ok",
+        t("已恢复上次的 {{n}} 个任务（跳过 {{missing}} 页缺失图片、{{dropped}} 个失效任务）", {
+          n: notice.tasks,
+          missing: notice.missing,
+          dropped: notice.dropped,
+        }),
+        action,
+      );
+    } else {
+      pushToast("ok", t("已恢复上次的 {{n}} 个任务", { n: notice.tasks }), action);
+    }
+  }, [
+    restoreNotice,
+    welcomeOpen,
+    startupPromptVisible,
+    pushToast,
+    t,
+    discardRestoredTasks,
+  ]);
+
+  /** 设置页开关：关闭时清除快照并停止自动保存；重新开启后立即恢复对本机保存 */
+  const handleWorkspaceAutoSaveChange = useCallback(
+    (next: boolean) => {
+      setRawWorkspaceAutoSave(next);
+      autoSavePrefRef.current = next;
+      cancelPendingWorkspaceSave();
+      workspaceHydratedRef.current = true;
+      if (!next) {
+        hadTasksRef.current = false;
+        void queueWorkspaceJob(async () => {
+          await clearWorkspace();
+          setWorkspaceSavedAt(null);
+        }).catch((e) => {
+          pushToast("err", t("清除任务快照失败：{{err}}", { err: String(e) }));
+        });
+        pushToast("ok", t("已关闭自动保存，并清除了已保存的任务快照"));
+        return;
+      }
+      hadTasksRef.current = tasksRef.current.length > 0;
+    },
+    [
+      setRawWorkspaceAutoSave,
+      cancelPendingWorkspaceSave,
+      queueWorkspaceJob,
+      pushToast,
+      t,
+    ],
+  );
+
+  /** 设置页「清空已保存的任务」：只删除快照，不影响当前内存任务；下次改动会重新保存 */
+  const handleClearSavedWorkspace = useCallback(() => {
+    cancelPendingWorkspaceSave();
+    void queueWorkspaceJob(async () => {
+      await clearWorkspace();
+      setWorkspaceSavedAt(null);
+    })
+      .then(() => {
+        hadTasksRef.current = tasksRef.current.length > 0;
+        pushToast(
+          "ok",
+          t("已清除保存的任务快照（当前任务不受影响，下次改动后会重新保存）"),
+        );
+      })
+      .catch((e) => {
+        pushToast("err", t("清除任务快照失败：{{err}}", { err: String(e) }));
+      });
+  }, [cancelPendingWorkspaceSave, queueWorkspaceJob, pushToast, t]);
+
+  // 更新安装 / 重启前：拦截处理中操作，并等待最新任务快照落盘；保存失败则不继续
+  const prepareUpdateRestart = useCallback(async (): Promise<boolean> => {
+    if (busyRef.current) {
+      pushToast("err", t("正在处理中，请等待完成后再更新"));
+      return false;
+    }
+    if (!autoSavePrefRef.current && tasksRef.current.length > 0) {
+      pushToast(
+        "err",
+        t("已关闭任务自动保存，更新重启会丢失当前任务；请先开启自动保存或导出任务"),
+      );
+      return false;
+    }
+    try {
+      await flushWorkspaceSave();
+    } catch (e) {
+      pushToast("err", t("保存任务失败，已取消更新：{{err}}", { err: String(e) }));
+      return false;
+    }
+    return true;
+  }, [flushWorkspaceSave, pushToast, t]);
+
+  /** 下载更新包（只下载校验，不退出；完成后由用户决定何时重启安装） */
+  const handleUpdateDownload = useCallback(() => {
+    void downloadUpdate();
+  }, [downloadUpdate]);
+
+  /** 安装已下载的更新并重启：重启前强制保存任务快照，重启后自动恢复 */
+  const handleUpdateInstall = useCallback(async () => {
+    if (!(await prepareUpdateRestart())) return;
+    pushToast("ok", t("任务已保存，正在安装更新并重启…"));
+    await installUpdateAndRestart();
+  }, [prepareUpdateRestart, pushToast, t, installUpdateAndRestart]);
+
+  /** 已安装待重启（macOS 兜底）：重启前同样强制保存 */
+  const handleUpdateRelaunch = useCallback(async () => {
+    if (!(await prepareUpdateRestart())) return;
+    await relaunchUpdater();
+  }, [prepareUpdateRestart, relaunchUpdater]);
 
   // 每次启动运行一次静默更新检测：发现新版本时在欢迎弹窗关闭后弹出更新提示弹窗
   // 并点亮设置角标；失败或已是最新不打扰。开发模式不自动检查，避免干扰开发。
@@ -359,7 +808,32 @@ export default function App() {
   );
 
   const quitNow = useCallback(() => {
-    quitApp().catch(() => {});
+    void (async () => {
+      try {
+        await flushWorkspaceSave();
+      } catch {
+        // 保存失败不阻止退出（例如磁盘已满）
+      }
+      quitApp().catch(() => {});
+    })();
+  }, [flushWorkspaceSave]);
+  const quitNowRef = useRef(quitNow);
+  quitNowRef.current = quitNow;
+
+  // 托盘右键「退出」：先由前端保存工作区快照再真正退出
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    listen("tray-quit", () => quitNowRef.current())
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   // 监听后端「程序文件已被删除 / 移走」事件：显示不可关闭的说明弹窗并倒计时自动退出。
@@ -563,10 +1037,24 @@ export default function App() {
           if (!hadError) pushToast("err", t("该目录下没有找到可打包的图片"));
           return;
         }
+        // 任务标题重名检查（与已有任务及本批已确认的标题比较）：取消则放弃整批导入
+        const existingTitles = tasksRef.current.map((x) => x.title);
+        const chosenTitles: string[] = [];
+        const resolvedTitleById = new Map<string, string>();
+        for (const item of scanned) {
+          const resolved = await ensureUniqueName("task", item.title, [
+            ...existingTitles,
+            ...chosenTitles,
+          ]);
+          if (resolved === null) return;
+          chosenTitles.push(resolved);
+          resolvedTitleById.set(item.id, resolved);
+        }
         // 先记录扫描时的原始顺序，再按记住的排序偏好排列
         const prepared = await Promise.all(
           scanned.map(async (t) => ({
             ...t,
+            title: resolvedTitleById.get(t.id) ?? t.title,
             chapters: [],
             pages: await applyPreferredSort(withOriginalOrder(t.pages)),
           })),
@@ -580,7 +1068,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [pushToast, applyPreferredSort, t],
+    [pushToast, applyPreferredSort, ensureUniqueName, t],
   );
 
   const handleScan = useCallback(async () => {
@@ -664,13 +1152,44 @@ export default function App() {
     await prepareCreateFromImages(paths);
   }, [prepareCreateFromImages, t]);
 
-  // ---------- 拖拽导入：文件夹 → 扫描文件夹；图片 → 创建任务 ----------
-  /** 处理拖入的路径：目录走扫描，图片走创建任务（命名弹窗），混合拖入两者都处理。 */
+  // ---------- CBZ 导入：检查预览 → 确认后解压为任务或追加到当前任务 ----------
+  /** 检查所选 CBZ（只读）并打开预览弹窗；mode=append 时记录目标任务 id。 */
+  const prepareCbzImport = useCallback(
+    async (paths: string[], mode: "create" | "append", taskId: string | null = null) => {
+      if (paths.length === 0) return;
+      setBusy(true);
+      try {
+        const previews = await inspectCbz(paths);
+        setPendingCbzImport({ mode, taskId, previews });
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pushToast],
+  );
+
+  /** 侧栏 / 创建任务：多选 CBZ → 预览确认 → 每本导入为一个任务。 */
+  const handleImportCbz = useCallback(async () => {
+    const paths = await pickCbzPaths();
+    await prepareCbzImport(paths, "create", null);
+  }, [prepareCbzImport]);
+
+  /** 创建任务弹窗来源「导入 CBZ 漫画包」。 */
+  const handlePickCreateCbz = useCallback(async () => {
+    setCreateChooserOpen(false);
+    const paths = await pickCbzPaths();
+    await prepareCbzImport(paths, "create", null);
+  }, [prepareCbzImport]);
+
+  // ---------- 拖拽导入：文件夹 → 扫描文件夹；图片 → 创建任务；CBZ → 导入 CBZ ----------
+  /** 处理拖入的路径：目录走扫描，图片走创建任务（命名弹窗），CBZ 走导入预览，混合拖入依次处理。 */
   const dropBusyRef = useRef(false);
   const handleDropPaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) return;
-      if (dropBusyRef.current || busy || pendingCreate) {
+      if (dropBusyRef.current || busy || pendingCreate || pendingCbzImport) {
         pushToast("err", t("正在处理中，请稍候再拖入"));
         return;
       }
@@ -683,22 +1202,37 @@ export default function App() {
       }
       dropBusyRef.current = true;
       try {
-        const { dirs, images } = await classifyDropPaths(paths);
-        if (dirs.length === 0 && images.length === 0) {
-          pushToast("err", t("仅支持拖入文件夹或图片（jpg / png / webp / gif / bmp）"));
+        const { dirs, images, cbz } = await classifyDropPaths(paths);
+        if (dirs.length === 0 && images.length === 0 && cbz.length === 0) {
+          pushToast(
+            "err",
+            t("仅支持拖入文件夹、图片或 CBZ（jpg / png / webp / gif / bmp · .cbz）"),
+          );
           return;
         }
         // 拖入即开始导入：若「创建任务」来源选择弹窗还开着，直接关掉
         setCreateChooserOpen(false);
         if (dirs.length > 0) await scanDirs(dirs);
         if (images.length > 0) await prepareCreateFromImages(images);
+        if (cbz.length > 0) await prepareCbzImport(cbz, "create", null);
       } catch (e) {
         pushToast("err", String(e));
       } finally {
         dropBusyRef.current = false;
       }
     },
-    [busy, pendingCreate, settingsOpen, welcomeOpen, scanDirs, prepareCreateFromImages, pushToast, t],
+    [
+      busy,
+      pendingCreate,
+      pendingCbzImport,
+      settingsOpen,
+      welcomeOpen,
+      scanDirs,
+      prepareCreateFromImages,
+      prepareCbzImport,
+      pushToast,
+      t,
+    ],
   );
 
   // 事件监听只绑定一次，用 ref 持有最新的处理函数与拖拽状态
@@ -715,19 +1249,11 @@ export default function App() {
         if (payload.type === "enter") {
           dragActiveRef.current = true;
           setDragKind("unknown");
-          // 依据拖入内容提示松开后的行为（文件夹 → 扫描；图片 → 创建任务）
+          // 依据拖入内容提示松开后的行为（文件夹 → 扫描；图片 → 创建任务；CBZ → 导入 CBZ）
           classifyDropPaths(payload.paths)
-            .then(({ dirs, images }) => {
+            .then((drop) => {
               if (!dragActiveRef.current) return;
-              setDragKind(
-                dirs.length > 0 && images.length > 0
-                  ? "mixed"
-                  : dirs.length > 0
-                    ? "folder"
-                    : images.length > 0
-                      ? "images"
-                      : "other",
-              );
+              setDragKind(classifyDropKind(drop));
             })
             .catch(() => {});
         } else if (payload.type === "leave") {
@@ -756,9 +1282,15 @@ export default function App() {
   const handleConfirmCreate = useCallback(
     async (title: string) => {
       if (!pendingCreate) return;
+      const resolvedTitle = await ensureUniqueName(
+        "task",
+        title,
+        tasksRef.current.map((x) => x.title),
+      );
+      if (resolvedTitle === null) return;
       setBusy(true);
       try {
-        const task = await createTask(title, pendingCreate.pages, pendingCreate.sourceDir);
+        const task = await createTask(resolvedTitle, pendingCreate.pages, pendingCreate.sourceDir);
         const pages = await applyPreferredSort(withOriginalOrder(task.pages));
         const created = { ...task, pages, chapters: [] };
         setTasks((prev) => [...prev, created]);
@@ -777,7 +1309,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [pendingCreate, pushToast, applyPreferredSort, t],
+    [pendingCreate, ensureUniqueName, pushToast, applyPreferredSort, t],
   );
 
   // ---------- 任务编辑 ----------
@@ -794,13 +1326,23 @@ export default function App() {
     [updateActive],
   );
 
-  /** 重命名任务（书名，同时作为导出 CBZ 文件名）。 */
+  /** 重命名任务（书名，同时作为导出 CBZ 文件名）；重名时弹窗改名，不修改则自动追加后缀。 */
   const handleRenameTask = useCallback(
     (id: string, title: string) => {
-      setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
-      pushToast("ok", t("已重命名为「{{name}}」", { name: title }));
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const existingNames = tasksRef.current
+        .filter((x) => x.id !== id)
+        .map((x) => x.title);
+      void ensureUniqueName("task", trimmed, existingNames).then((resolved) => {
+        if (resolved === null) return;
+        setTasks((prev) =>
+          prev.map((t) => (t.id === id ? { ...t, title: resolved } : t)),
+        );
+        pushToast("ok", t("已重命名为「{{name}}」", { name: resolved }));
+      });
     },
-    [pushToast, t],
+    [ensureUniqueName, pushToast, t],
   );
 
   /** 重命名单页图片文件（同步重命名磁盘文件），成功后更新任务中的页面信息。 */
@@ -874,7 +1416,9 @@ export default function App() {
       const chapterGone =
         fromChapter !== null && !nextChapters.some((c) => c.id === fromChapter.id);
       const chapterHint = chapterGone && fromChapter
-        ? t("，「{{names}}」已无页面自动移除", { names: fromChapter.name })
+        ? t("，「{{names}}」已无页面自动移除", {
+            names: chapterDisplayName(activeTask.chapters, fromChapter),
+          })
         : "";
       const hint = `${t("，已移入回收站")}${chapterHint}`;
 
@@ -906,6 +1450,8 @@ export default function App() {
                     id: fromChapter.id,
                     name: fromChapter.name,
                     paths: [page.path],
+                    ...(fromChapter.autoName ? { autoName: true } : {}),
+                    ...(fromChapter.numbered ? { numbered: true } : {}),
                   };
                   const at = Math.min(Math.max(0, fromChapterIndex), chapters.length);
                   chapters = [...chapters.slice(0, at), restored, ...chapters.slice(at)];
@@ -1091,6 +1637,139 @@ export default function App() {
     [pendingFolderAdd, activeTask, appendImagesToTask],
   );
 
+  /** 「添加图片」来源「从 CBZ 添加」：多选 CBZ → 检查预览 → 确认后解压追加到当前任务末尾。 */
+  const handlePickAddCbz = useCallback(async () => {
+    setAddSourceOpen(false);
+    if (!activeTask) return;
+    const taskId = activeTask.id;
+    const paths = await pickCbzPaths();
+    await prepareCbzImport(paths, "append", taskId);
+  }, [activeTask, prepareCbzImport]);
+
+  /** 确认 CBZ 导入预览：create 模式每本建任务（可按弹窗设置改名 / 加序号、按子文件夹建话并回填元数据，可选同步重命名原 CBZ）；append 模式追加页面（可撤销）。 */
+  const handleConfirmCbzImport = useCallback(
+    async (opts: CbzImportConfirmOptions) => {
+      const pending = pendingCbzImport;
+      if (!pending) return;
+      const okPaths = pending.previews.filter((p) => p.ok).map((p) => p.path);
+      if (okPaths.length === 0) {
+        setPendingCbzImport(null);
+        return;
+      }
+      const { createChapters, titles, renameOriginals, onConflict } = opts;
+      // 新建任务时先检查每本标题是否重复（与已有任务及本批已确认标题），取消则保留导入预览弹窗
+      let resolvedTitles: Record<string, string> = titles;
+      if (pending.mode === "create") {
+        const existingTitles = tasksRef.current.map((x) => x.title);
+        const chosenTitles: string[] = [];
+        const byPath: Record<string, string> = {};
+        for (const preview of pending.previews) {
+          if (!preview.ok) continue;
+          const candidate =
+            (titles[preview.path] ?? "").trim() || cbzDefaultTitle(preview);
+          const resolved = await ensureUniqueName("task", candidate, [
+            ...existingTitles,
+            ...chosenTitles,
+          ]);
+          if (resolved === null) return;
+          chosenTitles.push(resolved);
+          byPath[preview.path] = resolved;
+        }
+        resolvedTitles = byPath;
+      }
+      setBusy(true);
+      try {
+        const results = await importCbz(okPaths);
+        const okResults = results.filter((r) => r.ok && r.task);
+        const failed = results.filter((r) => !r.ok);
+        setPendingCbzImport(null);
+        if (failed.length > 0) {
+          pushToast(
+            "err",
+            t("{{n}} 个 CBZ 未导入：{{err}}", {
+              n: failed.length,
+              err: failed[0].error ?? t("读取失败"),
+            }),
+          );
+        }
+        if (pending.mode === "append") {
+          const target = tasksRef.current.find((x) => x.id === pending.taskId);
+          if (okResults.length > 0 && target) {
+            const incoming = okResults.flatMap((r) => r.task!.pages);
+            const groups: AppendChapterGroup[] = createChapters
+              ? cbzAppendGroups(okResults)
+              : [];
+            appendImagesToTask(target, incoming, groups);
+          }
+          return;
+        }
+        const created: ComicTask[] = [];
+        for (const r of okResults) {
+          const base = r.task!;
+          const pages = await applyPreferredSort(withOriginalOrder(base.pages));
+          const chapters = createChapters
+            ? cbzChaptersFromGroups(r.groups)
+            : [];
+          const title = (resolvedTitles[r.path] ?? "").trim() || base.title;
+          created.push({ ...base, title, pages, chapters, sourceCbz: r.path });
+        }
+        if (created.length === 0) return;
+        setTasks((prev) => [...prev, ...created]);
+        setActiveId(created[0].id);
+        pushToast(
+          "ok",
+          failed.length > 0
+            ? t("已导入 {{n}} 本 CBZ（跳过 {{failed}} 个）", {
+                n: created.length,
+                failed: failed.length,
+              })
+            : t("已导入 {{n}} 本 CBZ", { n: created.length }),
+        );
+        if (!renameOriginals) return;
+        const items = created
+          .filter((x) => x.sourceCbz)
+          .map((x) => ({ path: x.sourceCbz as string, title: x.title }));
+        if (items.length === 0) return;
+        const renames = await renameCbzFiles(items, onConflict);
+        const renamedMap = new Map<string, string>();
+        for (const r of renames) {
+          if (r.renamed && r.newPath) renamedMap.set(r.path, r.newPath);
+        }
+        if (renamedMap.size > 0) {
+          setTasks((prev) =>
+            prev.map((x) => {
+              const next = x.sourceCbz ? renamedMap.get(x.sourceCbz) : undefined;
+              return next ? { ...x, sourceCbz: next } : x;
+            }),
+          );
+          pushToast(
+            "ok",
+            t("已重命名 {{m}} 个原 CBZ 文件", { m: renamedMap.size }),
+          );
+        }
+        const notRenamed = renames.filter(
+          (r) => !r.renamed && (r.skipped || r.error),
+        );
+        if (notRenamed.length > 0) {
+          pushToast(
+            "err",
+            t("{{n}} 个原 CBZ 未重命名：{{reason}}", {
+              n: notRenamed.length,
+              reason:
+                notRenamed.find((r) => r.error)?.error ??
+                t("同名文件已存在，已跳过"),
+            }),
+          );
+        }
+      } catch (e) {
+        pushToast("err", String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [pendingCbzImport, appendImagesToTask, applyPreferredSort, ensureUniqueName, pushToast, t],
+  );
+
   /** 按指定字段与方向重排当前任务页序。 */
   const applySort = useCallback(
     async (key: SortKey, dir: SortDir) => {
@@ -1260,6 +1939,12 @@ export default function App() {
       if (removed === 0) return;
       recycleRef.current = next;
       setRecycleEntries(next);
+      const removedEntries = cur.filter((entry) => !next.includes(entry));
+      const removablePaths = collectReferencedPagePaths([], removedEntries);
+      if (removablePaths.length > 0) {
+        const keepPaths = collectReferencedPagePaths(tasksRef.current, next);
+        void pruneWorkspaceImports(keepPaths, removablePaths).catch(() => {});
+      }
       pushToast("ok", t("已彻底删除 {{n}} 项（未改动磁盘文件）", { n: removed }));
     },
     [pushToast, t],
@@ -1267,10 +1952,16 @@ export default function App() {
 
   /** 清空回收站（仅清除记录，不动磁盘文件）。 */
   const handleRecycleClear = useCallback(() => {
-    const count = recycleRef.current.length;
+    const prev = recycleRef.current;
+    const count = prev.length;
     if (count === 0) return;
     recycleRef.current = [];
     setRecycleEntries([]);
+    const removablePaths = collectReferencedPagePaths([], prev);
+    if (removablePaths.length > 0) {
+      const keepPaths = collectReferencedPagePaths(tasksRef.current);
+      void pruneWorkspaceImports(keepPaths, removablePaths).catch(() => {});
+    }
     pushToast(
       "ok",
       t("已清空回收站（{{n}} 项），未改动磁盘文件", { n: count }),
@@ -1283,6 +1974,23 @@ export default function App() {
   );
 
   // ---------- 打包 ----------
+  /** 覆盖原 CBZ：按当前整本页序与打包选项写回导入时的原文件（先临时文件后原子替换）。 */
+  const handleConfirmOverwriteCbz = useCallback(async () => {
+    const task = activeTask;
+    const target = task?.sourceCbz;
+    setOverwriteCbzOpen(false);
+    if (!task || !target) return;
+    setBusy(true);
+    try {
+      const r = await packCbz(task, options, target);
+      pushToast("ok", t("已覆盖原 CBZ：{{path}}", { path: r.outputPath }));
+    } catch (e) {
+      pushToast("err", String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [activeTask, options, pushToast, t]);
+
   const handlePackCurrent = useCallback(async () => {
     if (!activeTask || activeTask.pages.length === 0) return;
     const out = await pickSavePath(`${sanitizeFilename(activeTask.title)}.cbz`);
@@ -1362,15 +2070,18 @@ export default function App() {
   /** 导出单个话：构造虚拟任务（Title 与文件名 = 书名-话名），弹出保存对话框后打包。 */
   const exportChapterTask = useCallback(
     async (task: ComicTask, chapter: Chapter) => {
+      const displayName = chapterDisplayName(task.chapters, chapter);
       const sub = buildChapterTask(task, chapter);
       if (!sub) {
         pushToast(
           "err",
-          t("「{{chapter}}」没有页面，无法导出", { chapter: chapter.name }),
+          t("「{{chapter}}」没有页面，无法导出", { chapter: displayName }),
         );
         return;
       }
-      const out = await pickSavePath(`${chapterFileStem(task.title, chapter.name)}.cbz`);
+      const out = await pickSavePath(
+        `${chapterFileStem(task.title, displayName)}.cbz`,
+      );
       if (!out) return;
       setBusy(true);
       try {
@@ -1378,7 +2089,7 @@ export default function App() {
         pushToast(
           "ok",
           t("已导出「{{chapter}}」：{{path}}", {
-            chapter: chapter.name,
+            chapter: displayName,
             path: r.outputPath,
           }),
         );
@@ -1395,38 +2106,45 @@ export default function App() {
    * 创建一话（由选中页组成）：从原话移出选中页、清理被移空的话，可选立即导出。
    * autoNamed 为 true 表示系统自动命名（拖拽新建/快捷新建），该话在排序后会参与自动重编号；
    * 通过弹窗输入名称创建的话视为自定义名。
+   * 重名时弹出冲突弹窗：用户改名则使用新名称，不修改则自动追加后缀；取消弹窗返回 null 且不创建。
    * 返回新话 id（供分话视图拖拽新建后自动进入话名编辑）；提示条支持撤销恢复创建前的话列表。
    */
   const handleCreateChapter = useCallback(
-    (
+    async (
       name: string,
       paths: string[],
       exportNow: boolean,
       autoNamed = false,
-    ): string | null => {
+    ): Promise<string | null> => {
       if (!activeTask) return null;
       const task = activeTask;
+      const rawName = name.trim() || defaultChapterName(task.chapters);
+      // 会被移空自动移除的话不参与重名比较
+      const existingNames = survivingChapterNamesAfterCreate(task.chapters, paths);
+      const resolvedName = await ensureUniqueName("chapter", rawName, existingNames);
+      if (resolvedName === null) return null;
       const beforeChapters = task.chapters;
-      const chapterName = name.trim() || defaultChapterName(task.chapters);
+      const isAutoNamed = autoNamed && resolvedName === rawName;
       const chapter: Chapter = {
         id: newChapterId(),
-        name: chapterName,
+        name: resolvedName,
         paths,
-        ...(autoNamed ? { autoName: true } : {}),
+        ...(isAutoNamed ? { autoName: true } : {}),
       };
       const nextChapters = addChapter(task.chapters, chapter, task.pages);
       const nextTask: ComicTask = { ...task, chapters: nextChapters };
       // 被移空而自动删除的原话
       const removedNames = task.chapters
         .filter((c) => !nextChapters.some((n) => n.id === c.id))
-        .map((c) => c.name);
+        .map((c) => chapterDisplayName(task.chapters, c));
       setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
       const saved = nextChapters.find((c) => c.id === chapter.id) ?? chapter;
+      const savedDisplayName = chapterDisplayName(nextChapters, saved);
       let msg =
         saved.paths.length === 0
-          ? t("已新建空话「{{name}}」", { name: chapterName })
+          ? t("已新建空话「{{name}}」", { name: savedDisplayName })
           : t("已创建「{{name}}」（{{n}} 页）", {
-              name: chapterName,
+              name: savedDisplayName,
               n: saved.paths.length,
             });
       if (removedNames.length > 0) {
@@ -1449,7 +2167,7 @@ export default function App() {
       if (exportNow) void exportChapterTask(nextTask, saved);
       return chapter.id;
     },
-    [activeTask, exportChapterTask, pushToast, t],
+    [activeTask, ensureUniqueName, exportChapterTask, pushToast, t],
   );
 
   /**
@@ -1473,14 +2191,22 @@ export default function App() {
       setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
 
       const count = result.movedPaths.length;
+      const targetChapter =
+        target.type === "chapter"
+          ? result.chapters.find((c) => c.id === target.id)
+          : undefined;
       const base =
         target.type === "chapter"
           ? t("已将 {{n}} 页移入「{{name}}」", {
               n: count,
-              name: result.targetName ?? "",
+              name: targetChapter
+                ? chapterDisplayName(result.chapters, targetChapter)
+                : result.targetName ?? "",
             })
           : t("已将 {{n}} 页移出话，变为未分组", { n: count });
-      const removed = result.removed.map((r) => r.chapter.name);
+      const removed = result.removed.map((r) =>
+        chapterDisplayName(before, r.chapter),
+      );
       const msg =
         removed.length > 0
           ? base +
@@ -1544,10 +2270,108 @@ export default function App() {
       const trimmed = name.trim();
       const chapter = activeTask.chapters.find((c) => c.id === id);
       if (!chapter || !trimmed || chapter.name === trimmed) return;
-      updateActive({ chapters: renameChapter(activeTask.chapters, id, trimmed) });
-      pushToast("ok", t("已重命名为「{{name}}」", { name: trimmed }));
+      const taskId = activeTask.id;
+      const existingNames = activeTask.chapters
+        .filter((c) => c.id !== id)
+        .map((c) => c.name);
+      void ensureUniqueName("chapter", trimmed, existingNames).then((resolved) => {
+        if (resolved === null) return;
+        const latest = tasksRef.current.find((t) => t.id === taskId) ?? activeTask;
+        const nextChapters = renameChapter(latest.chapters, id, resolved);
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId
+              ? { ...t, chapters: renameChapter(t.chapters, id, resolved) }
+              : t,
+          ),
+        );
+        const updated = nextChapters.find((c) => c.id === id);
+        pushToast(
+          "ok",
+          t("已重命名为「{{name}}」", {
+            name: updated ? chapterDisplayName(nextChapters, updated) : resolved,
+          }),
+        );
+      });
     },
-    [activeTask, updateActive, pushToast, t],
+    [activeTask, ensureUniqueName, pushToast, t],
+  );
+
+  /**
+   * 合并若干话到目标话（保留目标话位置与 id，页面按整本页序合并，移除被合并话）；
+   * 话名已由弹窗完成重名检查；提示条支持撤销恢复合并前的话列表。
+   */
+  const handleMergeChapters = useCallback(
+    (targetId: string, sourceIds: string[], name: string) => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const before = task.chapters;
+      const nextChapters = mergeChapters(before, task.pages, targetId, sourceIds, name);
+      if (!nextChapters) return;
+      const nextTask: ComicTask = { ...task, chapters: nextChapters };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
+      const merged = nextChapters.find((c) => c.id === targetId);
+      if (!merged) return;
+      const mergedIds = new Set(sourceIds.filter((id) => id !== targetId));
+      mergedIds.add(targetId);
+      const mergedCount = before.filter((c) => mergedIds.has(c.id)).length;
+      pushToast(
+        "ok",
+        t("已合并 {{n}} 话为「{{name}}」（共 {{pages}} 页）", {
+          n: mergedCount,
+          name: chapterDisplayName(nextChapters, merged),
+          pages: pagesOfChapter(task.pages, merged).length,
+        }),
+        {
+          label: t("撤销"),
+          onClick: () => {
+            setTasks((prev) =>
+              prev.map((t) =>
+                t.id === task.id && t.chapters === nextChapters
+                  ? { ...t, chapters: before }
+                  : t,
+              ),
+            );
+          },
+        },
+      );
+    },
+    [activeTask, pushToast, t],
+  );
+
+  /**
+   * 按当前排序为全部话添加或移除序号前缀（只改展示前缀、不改原名）；
+   * 提示条支持一次撤销恢复操作前的话列表。
+   */
+  const handleSetChapterNumbering = useCallback(
+    (enabled: boolean) => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const before = task.chapters;
+      const result = setChapterNumbering(before, enabled);
+      if (result.changedCount === 0) return;
+      const nextTask: ComicTask = { ...task, chapters: result.chapters };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
+      pushToast(
+        "ok",
+        enabled
+          ? t("已按排序为 {{n}} 个话添加序号前缀", { n: result.chapters.length })
+          : t("已移除 {{n}} 个话的序号前缀", { n: result.changedCount }),
+        {
+          label: t("撤销"),
+          onClick: () => {
+            setTasks((prev) =>
+              prev.map((t) =>
+                t.id === task.id && t.chapters === result.chapters
+                  ? { ...t, chapters: before }
+                  : t,
+              ),
+            );
+          },
+        },
+      );
+    },
+    [activeTask, pushToast, t],
   );
 
   /** 删除一话（页面保留为未分组），提示条支持撤销（按原位置恢复，仅恢复仍在页序中的页）。 */
@@ -1558,13 +2382,14 @@ export default function App() {
       if (!chapter) return;
       const taskId = activeTask.id;
       const chapterIndex = activeTask.chapters.findIndex((c) => c.id === id);
+      const displayName = chapterDisplayName(activeTask.chapters, chapter);
       updateActive({ chapters: removeChapterFromList(activeTask.chapters, id) });
       pushToast(
         "ok",
         chapter.paths.length === 0
-          ? t("已删除空话「{{name}}」", { name: chapter.name })
+          ? t("已删除空话「{{name}}」", { name: displayName })
           : t("已删除「{{name}}」，{{n}} 页已变为未分组", {
-              name: chapter.name,
+              name: displayName,
               n: chapter.paths.length,
             }),
         {
@@ -1720,6 +2545,7 @@ export default function App() {
           onRenameTask={handleRenameTask}
           onScan={handleScan}
           onCreateTask={openCreateTask}
+          onImportCbz={handleImportCbz}
           onRemove={handleRemove}
           recycleCount={recycleEntries.length}
           onOpenRecycle={() => setRecycleOpen(true)}
@@ -1746,11 +2572,13 @@ export default function App() {
               onCreateChapter={handleCreateChapter}
               onMoveChapterPages={handleMoveChapterPages}
               onReorderChapters={handleReorderChapters}
+              onSetChapterNumbering={handleSetChapterNumbering}
               onCropPages={handleCropPages}
               onRenameChapter={handleRenameChapter}
               onRemoveChapter={handleRemoveChapter}
               onExportChapter={handleExportChapter}
               onExportAllChapters={handleRequestExportAllChapters}
+              onMergeChapters={handleMergeChapters}
               onToast={pushToast}
               chapterViewerScope={chapterViewerScope}
             />
@@ -1788,6 +2616,16 @@ export default function App() {
         >
           {busy ? t("处理中…") : t("批量打包全部")}
         </button>
+        {activeTask?.sourceCbz && (
+          <button
+            className="btn btn-ghost"
+            onClick={() => setOverwriteCbzOpen(true)}
+            disabled={busy || activeTask.pages.length === 0}
+            title={t("忽略分话，把当前任务的全部页面写回导入时的原 CBZ")}
+          >
+            {t("覆盖原 CBZ")}
+          </button>
+        )}
         {activeTask && hasUsableChapters(activeTask.chapters) ? (
           <>
             <button
@@ -1836,8 +2674,9 @@ export default function App() {
         open={startupPromptVisible && !welcomeOpen}
         state={updater.state}
         taskCount={tasks.length}
-        onInstall={() => void updater.install()}
-        onRelaunch={() => void updater.relaunchApp()}
+        onDownload={handleUpdateDownload}
+        onInstall={() => void handleUpdateInstall()}
+        onRelaunch={() => void handleUpdateRelaunch()}
         onLater={dismissStartupPrompt}
         onOpenSettings={() => {
           dismissStartupPrompt();
@@ -1877,9 +2716,14 @@ export default function App() {
         onCloseActionChange={setCloseAction}
         updateState={updater.state}
         onCheckUpdate={() => void updater.checkNow()}
-        onInstallUpdate={() => void updater.install()}
-        onRelaunch={() => void updater.relaunchApp()}
+        onDownloadUpdate={handleUpdateDownload}
+        onInstallUpdate={() => void handleUpdateInstall()}
+        onRelaunch={() => void handleUpdateRelaunch()}
         taskCount={tasks.length}
+        workspaceAutoSave={workspaceAutoSave}
+        onWorkspaceAutoSaveChange={handleWorkspaceAutoSaveChange}
+        workspaceSavedAt={workspaceSavedAt}
+        onClearSavedWorkspace={handleClearSavedWorkspace}
         onOpenReleases={() => openExternal(GITHUB_RELEASES)}
         onOpenRepo={() => openExternal(GITHUB_REPO)}
         onOpenDisclaimer={() => openExternal(GITHUB_DISCLAIMER)}
@@ -1892,6 +2736,7 @@ export default function App() {
         onClose={() => setCreateChooserOpen(false)}
         onPickFolder={handlePickCreateFolder}
         onPickImages={handlePickCreateImages}
+        onPickCbz={handlePickCreateCbz}
       />
 
       <AddSourceDialog
@@ -1899,7 +2744,27 @@ export default function App() {
         onClose={() => setAddSourceOpen(false)}
         onPickImages={handlePickAddImages}
         onPickFolder={handlePickAddFolder}
+        onPickCbz={handlePickAddCbz}
       />
+
+      {pendingCbzImport && (
+        <CbzImportPreviewDialog
+          previews={pendingCbzImport.previews}
+          mode={pendingCbzImport.mode}
+          busy={busy}
+          onCancel={() => setPendingCbzImport(null)}
+          onConfirm={handleConfirmCbzImport}
+        />
+      )}
+
+      {overwriteCbzOpen && activeTask?.sourceCbz && (
+        <CbzOverwriteDialog
+          path={activeTask.sourceCbz}
+          busy={busy}
+          onCancel={() => setOverwriteCbzOpen(false)}
+          onConfirm={handleConfirmOverwriteCbz}
+        />
+      )}
 
       {pendingFolderAdd && (
         <FolderAddPreviewDialog
@@ -1970,6 +2835,16 @@ export default function App() {
         />
       )}
 
+      {nameConflict && (
+        <NameConflictDialog
+          kind={nameConflict.kind}
+          initialName={nameConflict.name}
+          existingNames={nameConflict.existingNames}
+          onCancel={() => finishNameConflict(null)}
+          onConfirm={(finalName) => finishNameConflict(finalName)}
+        />
+      )}
+
       <div className="toast-wrap">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.kind}`}>
@@ -1997,6 +2872,8 @@ export default function App() {
             <span className="drop-icon">
               {dragKind === "images" || dragKind === "other" ? (
                 <ImageIcon size={30} />
+              ) : dragKind === "cbz" ? (
+                <ArchiveIcon size={30} />
               ) : (
                 <ScanIcon size={30} />
               )}

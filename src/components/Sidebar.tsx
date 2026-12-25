@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import type { ComicTask } from "@/types";
-import { CollapseIcon, ExpandIcon, PencilIcon, PlusIcon, ScanIcon, TrashIcon } from "./Icons";
+import {
+  ArchiveIcon,
+  CollapseIcon,
+  ExpandIcon,
+  PencilIcon,
+  PlusIcon,
+  ScanIcon,
+  TrashIcon,
+} from "./Icons";
 
 interface SidebarProps {
   tasks: ComicTask[];
@@ -13,6 +21,8 @@ interface SidebarProps {
   onRenameTask: (id: string, title: string) => void;
   onScan: () => void;
   onCreateTask: () => void;
+  /** 导入 CBZ 漫画包（可多选，每本一个任务） */
+  onImportCbz: () => void;
   onRemove: (id: string) => void;
   /** 回收站记录数：底部入口的数量角标 */
   recycleCount: number;
@@ -30,6 +40,7 @@ export default function Sidebar({
   onRenameTask,
   onScan,
   onCreateTask,
+  onImportCbz,
   onRemove,
   recycleCount,
   onOpenRecycle,
@@ -107,6 +118,22 @@ export default function Sidebar({
             aria-label={tr("创建任务")}
           >
             {collapsed ? <PlusIcon size={16} /> : tr("创建任务")}
+          </button>
+        </div>
+        <div className={`row ${collapsed ? "col" : ""}`}>
+          <button
+            className={`btn btn-ghost btn-sm ${collapsed ? "rail-btn" : ""}`}
+            onClick={onImportCbz}
+            disabled={busy}
+            title={tr("导入 CBZ 漫画包（可多选，每本一个任务）")}
+            aria-label={tr("导入 CBZ")}
+          >
+            {collapsed ? <ArchiveIcon size={16} /> : (
+              <>
+                <ArchiveIcon size={14} />
+                {tr("导入 CBZ")}
+              </>
+            )}
           </button>
         </div>
       </div>

@@ -43,18 +43,20 @@ describe("添加图片来源弹窗", () => {
         onClose={noop}
         onPickImages={noop}
         onPickFolder={noop}
+        onPickCbz={noop}
       />,
     );
     expect(html).toBe("");
   });
 
-  it("提供「选择图片」与「从文件夹添加」两项及说明", () => {
+  it("提供「选择图片」「从文件夹添加」与「从 CBZ 添加」三项及说明", () => {
     const html = renderToStaticMarkup(
       <AddSourceDialog
         open
         onClose={noop}
         onPickImages={noop}
         onPickFolder={noop}
+        onPickCbz={noop}
       />,
     );
     expect(html).toContain("添加图片");
@@ -64,6 +66,10 @@ describe("添加图片来源弹窗", () => {
     expect(html).toContain("从文件夹添加");
     expect(html).toContain(
       "递归读取文件夹内全部图片（按文件夹路径排序），批量追加到当前任务末尾",
+    );
+    expect(html).toContain("从 CBZ 添加");
+    expect(html).toContain(
+      "多选 .cbz 漫画包，解压后按包内路径排序追加到当前任务末尾",
     );
   });
 
@@ -75,9 +81,11 @@ describe("添加图片来源弹窗", () => {
         onClose={noop}
         onPickImages={noop}
         onPickFolder={noop}
+        onPickCbz={noop}
       />,
     );
     expect(html).toContain("Add from folder");
+    expect(html).toContain("Add from CBZ");
     expect(html).toContain("Choose where to add images from:");
     expect(html).not.toMatch(/[\u4e00-\u9fff]/);
   });

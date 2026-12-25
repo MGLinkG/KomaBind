@@ -12,13 +12,21 @@ const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 /// 简单、进程内唯一的任务 id 生成器。
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("task-{nanos}-{n}")
+}
+
+/// 判断是否为可导入的 CBZ 漫画包：按 `.cbz` 扩展名（不区分大小写）。
+pub fn is_cbz_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|e| e.eq_ignore_ascii_case("cbz"))
+        .unwrap_or(false)
 }
 
 /// 判断是否为需要打包的图片文件：按扩展名 + 跳过隐藏/系统垃圾文件。
@@ -188,7 +196,7 @@ pub struct FolderGroup {
 }
 
 /// 按相对路径逐级自然比较：同一子目录的图片连续排列（ch2 排在 ch10 前）。
-fn compare_relative_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
+pub(crate) fn compare_relative_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     let mut ai = a.components();
     let mut bi = b.components();

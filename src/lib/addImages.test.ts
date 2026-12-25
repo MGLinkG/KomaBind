@@ -69,8 +69,8 @@ describe("planAppendImages：按子文件夹分组建话", () => {
     expect(plan!.createdChapters).toBe(2);
     expect(plan!.chapters).toHaveLength(4);
     const created = plan!.chapters.slice(2);
-    // 现有 2 个话（第二话为自定义名也占列表长度），默认名沿用 defaultChapterName 规则从第三话开始
-    expect(created.map((c) => c.name)).toEqual(["第三话", "第四话"]);
+    // 现有第一话（最大序号 1）+ 自定义名「序章」不占号，分组新建从第二话依次递增
+    expect(created.map((c) => c.name)).toEqual(["第二话", "第三话"]);
     expect(created.every((c) => c.autoName === true)).toBe(true);
     expect(created[0].paths).toEqual(["/comic/101.jpg", "/comic/102.jpg"]);
     expect(created[1].paths).toEqual(["/comic/201.jpg"]);
@@ -98,5 +98,22 @@ describe("planAppendImages：按子文件夹分组建话", () => {
     const task = makeTask();
     const plan = planAppendImages(task, [page("101.jpg")], [{ paths: ["/comic/101.jpg"] }]);
     expect(plan!.chapters[0].name).toBe("Chapter 1");
+  });
+
+  it("任务已启用序号前缀时，分组新建的话继承编号标记", () => {
+    const task = makeTask([
+      { id: "c1", name: "女仆", paths: ["/comic/001.jpg"], numbered: true },
+    ]);
+    const plan = planAppendImages(task, [page("101.jpg")], [
+      { paths: ["/comic/101.jpg"] },
+    ]);
+    const created = plan!.chapters[1];
+    expect(created.numbered).toBe(true);
+    expect(created.name).toBe("第一话");
+
+    const plain = planAppendImages(makeTask(), [page("101.jpg")], [
+      { paths: ["/comic/101.jpg"] },
+    ]);
+    expect(plain!.chapters[0].numbered).toBeUndefined();
   });
 });

@@ -32,6 +32,7 @@ function render(collapsed: boolean, recycleCount: number): string {
       onRenameTask={noop}
       onScan={noop}
       onCreateTask={noop}
+      onImportCbz={noop}
       onRemove={noop}
       recycleCount={recycleCount}
       onOpenRecycle={noop}
@@ -66,5 +67,30 @@ describe("侧栏：回收站入口", () => {
     expect(html).toContain("recycle-badge");
     expect(html).toContain("99+");
     expect(html).toContain("回收站（120 项）");
+  });
+});
+
+describe("侧栏：导入 CBZ 入口", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  it("展开态显示「导入 CBZ」按钮", () => {
+    const html = render(false, 0);
+    expect(html).toContain("导入 CBZ");
+    expect(html).toContain("导入 CBZ 漫画包（可多选，每本一个任务）");
+  });
+
+  it("收起态保留导入 CBZ 图标按钮（仅 aria-label）", () => {
+    const html = render(true, 0);
+    expect(html).toContain('aria-label="导入 CBZ"');
+  });
+
+  it("英文界面显示 Import CBZ 且无中文残留", () => {
+    setLanguagePref("en");
+    const html = render(false, 0);
+    expect(html).toContain("Import CBZ");
+    expect(html).not.toContain("导入 CBZ");
+    expect(html).not.toContain("扫描文件夹");
   });
 });

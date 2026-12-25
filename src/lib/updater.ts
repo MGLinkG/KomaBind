@@ -1,7 +1,8 @@
 /**
  * 应用内更新：封装 Tauri updater / process 插件。
  * - 版本比较、下载、签名校验与安装由 Rust 侧插件完成；
- * - 这里负责检查状态机、下载进度与重启控制，并保留少量纯函数便于单测。
+ * - 这里负责检查 / 下载 / 已下载待安装 / 安装中 / 已安装待重启状态机，
+ *   下载完成后不自动退出，由用户准备好后点击重启安装（保存任务与落盘由 App 层负责）。
  */
 import { useCallback, useRef, useState } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
@@ -16,6 +17,9 @@ export interface UpdateInfo {
   body?: string;
 }
 
+/** 更新失败所处的阶段：决定错误弹窗 / 设置页的主重试按钮。 */
+export type UpdateErrorStage = "download" | "install" | "relaunch";
+
 export type UpdateState =
   | { status: "idle" }
   | { status: "checking" }
@@ -26,11 +30,20 @@ export type UpdateState =
       info: UpdateInfo;
       downloaded: number;
       total?: number;
-      /** 下载与校验已完成，正在写入安装（Windows 上安装器启动后应用会退出）。 */
-      installing: boolean;
     }
+  /** 更新包已下载并校验完成，等待用户点击「重启并安装」；期间可继续处理任务。 */
+  | { status: "downloaded"; info: UpdateInfo }
+  /** 已开始安装（Windows 会随即退出并由安装器重启；macOS 替换应用包后自动重启）。 */
+  | { status: "installing"; info: UpdateInfo }
+  /** macOS 安装完成但自动重启失败时的兜底状态，可手动重试重启。 */
   | { status: "ready"; info: UpdateInfo }
-  | { status: "error"; message: string; info?: UpdateInfo };
+  | {
+      status: "error";
+      message: string;
+      info?: UpdateInfo;
+      /** 带 info 时为失败阶段；缺省按下载失败处理。 */
+      stage?: UpdateErrorStage;
+    };
 
 /** 启动更新提示流程：未触发 / 待展示 / 已关闭（本次启动不再弹出）。 */
 export type StartupPromptFlow = "none" | "prompting" | "dismissed";
@@ -42,8 +55,8 @@ export function shouldAutoCheckUpdates(isDev: boolean): boolean {
 
 /**
  * 启动更新弹窗是否处于可展示状态：
- * 只有启动静默检测触发的流程（flow === "prompting"）且更新处于可用、下载中、
- * 已安装或安装失败（带版本信息）时才展示；已是最新、检查失败或用户已关闭时不展示。
+ * 只有启动静默检测触发的流程（flow === "prompting"）且更新处于可用、下载 / 已下载、
+ * 安装中、已安装或失败（带版本信息）时才展示；已是最新、检查失败或用户已关闭时不展示。
  */
 export function isStartupPromptVisible(
   flow: StartupPromptFlow,
@@ -53,6 +66,8 @@ export function isStartupPromptVisible(
   switch (state.status) {
     case "available":
     case "downloading":
+    case "downloaded":
+    case "installing":
     case "ready":
       return true;
     case "error":
@@ -62,21 +77,33 @@ export function isStartupPromptVisible(
   }
 }
 
+/** 处于下载 / 已下载 / 安装 / 待重启阶段时禁止重新检查更新覆盖当前 Update 资源。 */
+export function isUpdateInProgressStatus(status: UpdateState["status"]): boolean {
+  return (
+    status === "downloading" ||
+    status === "downloaded" ||
+    status === "installing" ||
+    status === "ready"
+  );
+}
+
 export interface AppUpdater {
   state: UpdateState;
   /** 启动检测发现新版本后是否展示启动更新弹窗（欢迎弹窗关闭后才实际显示）。 */
   startupPromptVisible: boolean;
   /** 关闭启动更新弹窗：本次启动不再弹出；下载中关闭则下载在后台继续。 */
   dismissStartupPrompt: () => void;
-  /** 设置按钮是否显示有新版本的角标（已安装待重启时同样保留，提示可从设置重启）。 */
+  /** 设置按钮是否显示有新版本的角标（下载中 / 已下载 / 已安装待重启时同样保留）。 */
   hasUpdateBadge: boolean;
   /** 启动后的静默检查：只在发现新版本时更新状态，失败不打扰。 */
   checkSilently: () => Promise<void>;
   /** 设置页手动检查：结果（含失败）都会反映到 state。 */
   checkNow: () => Promise<void>;
-  /** 下载并安装当前新版本。 */
-  install: () => Promise<void>;
-  /** 安装完成后重启应用（macOS）。 */
+  /** 下载并校验更新包（不安装、不退出）；完成后停在 downloaded，由用户决定何时重启安装。 */
+  download: () => Promise<void>;
+  /** 安装已下载的更新并重启（Windows 由安装器退出并自动重启；macOS 安装后自动重启）。 */
+  installAndRestart: () => Promise<void>;
+  /** 仅重启应用（安装完成但重启失败时重试）。 */
   relaunchApp: () => Promise<void>;
   /** 清理一次性的检查结果（已是最新 / 检查失败），不释放可用更新。 */
   clearTransient: () => void;
@@ -155,14 +182,16 @@ function toInfo(update: Update): UpdateInfo {
   };
 }
 
-/** 更新检查与安装状态机（应用级单例，随 App 挂载一次）。 */
+/** 更新检查与下载安装状态机（应用级单例，随 App 挂载一次）。 */
 export function useAppUpdater(): AppUpdater {
   const [state, setState] = useState<UpdateState>({ status: "idle" });
   const [startupFlow, setStartupFlow] = useState<StartupPromptFlow>("none");
   const updateRef = useRef<Update | null>(null);
   const checkingRef = useRef(false);
   const silentCheckedRef = useRef(false);
-  // 在异步回调与事件处理中读取最新状态，避免下载/已安装时被重复检查或重复安装覆盖
+  /** 下载并校验已成功，才允许调用 install（插件要求先 download 再 install）。 */
+  const downloadedRef = useRef(false);
+  // 在异步回调与事件处理中读取最新状态，避免下载 / 安装时被重复检查或重复安装覆盖
   const statusRef = useRef<UpdateState["status"]>("idle");
   statusRef.current = state.status;
 
@@ -170,13 +199,14 @@ export function useAppUpdater(): AppUpdater {
   const disposeUpdate = useCallback(() => {
     const old = updateRef.current;
     updateRef.current = null;
+    downloadedRef.current = false;
     if (old) void old.close().catch(() => {});
   }, []);
 
   const runCheck = useCallback(
     async (silent: boolean) => {
       if (checkingRef.current) return;
-      if (statusRef.current === "downloading" || statusRef.current === "ready") return;
+      if (isUpdateInProgressStatus(statusRef.current)) return;
       checkingRef.current = true;
       if (!silent) setState({ status: "checking" });
       try {
@@ -212,49 +242,87 @@ export function useAppUpdater(): AppUpdater {
     await runCheck(false);
   }, [runCheck]);
 
-  const install = useCallback(async () => {
+  /**
+   * 下载并校验更新包：只下载不安装、不退出应用；完成后进入 downloaded 状态，
+   * 用户可以继续处理任务，准备好后再点击「重启并安装」。
+   */
+  const download = useCallback(async () => {
     const update = updateRef.current;
     if (!update) return;
-    if (statusRef.current === "downloading" || statusRef.current === "ready") return;
+    const cur = statusRef.current;
+    if (
+      cur === "downloading" ||
+      cur === "downloaded" ||
+      cur === "installing" ||
+      cur === "ready"
+    ) {
+      return;
+    }
     const info = toInfo(update);
-    setState({ status: "downloading", info, downloaded: 0, installing: false });
+    downloadedRef.current = false;
     let downloaded = 0;
     let total: number | undefined;
+    setState({ status: "downloading", info, downloaded: 0 });
     try {
-      await update.downloadAndInstall(
-        (event) => {
-          if (event.event === "Started") {
-            total = event.data.contentLength;
-            setState({ status: "downloading", info, downloaded, total, installing: false });
-          } else if (event.event === "Progress") {
-            downloaded += event.data.chunkLength;
-            setState({ status: "downloading", info, downloaded, total, installing: false });
-          } else {
-            setState({ status: "downloading", info, downloaded, total, installing: true });
-          }
-        },
-        { restartAfterInstall: true },
-      );
-      // Windows 启动安装器后会直接退出进程，不会走到这里；
-      // macOS 替换应用包后需要用户确认重启（relaunchApp）。
-      setState({ status: "ready", info });
+      await update.download((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength;
+          setState({ status: "downloading", info, downloaded, total });
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          setState({ status: "downloading", info, downloaded, total });
+        }
+      });
+      downloadedRef.current = true;
+      setState({ status: "downloaded", info });
     } catch (e) {
-      // 保留 update 引用，允许用户重试下载安装或改用发布页手动下载。
-      setState({ status: "error", message: describeUpdateError(e), info });
+      // 保留 update 引用，允许重试下载或改用发布页手动下载。
+      setState({ status: "error", message: describeUpdateError(e), info, stage: "download" });
     }
   }, []);
 
+  /** 仅重启：安装完成但自动重启失败时由用户手动重试。 */
   const relaunchApp = useCallback(async () => {
     try {
       await relaunch();
     } catch (e) {
       setState((prev) =>
-        prev.status === "ready"
-          ? { status: "error", message: describeUpdateError(e), info: prev.info }
+        prev.status === "ready" ||
+        (prev.status === "error" && prev.info && prev.stage === "relaunch")
+          ? {
+              status: "error",
+              message: describeUpdateError(e),
+              info: prev.info,
+              stage: "relaunch",
+            }
           : prev,
       );
     }
   }, []);
+
+  /**
+   * 安装已下载的更新并重启：Windows 上插件启动安装器后进程随即退出并由安装器自动重启；
+   * macOS 上安装替换应用包后立即调用 relaunch 启动新版本。
+   * 调用前由 App 层负责先落盘工作区快照并拦截处理中的操作。
+   */
+  const installAndRestart = useCallback(async () => {
+    const update = updateRef.current;
+    if (!update || !downloadedRef.current) return;
+    const cur = statusRef.current;
+    if (cur !== "downloaded" && cur !== "error") return;
+    const info = toInfo(update);
+    setState({ status: "installing", info });
+    try {
+      await update.install({ restartAfterInstall: true });
+      downloadedRef.current = false;
+    } catch (e) {
+      setState({ status: "error", message: describeUpdateError(e), info, stage: "install" });
+      return;
+    }
+    // Windows 上安装器已被拉起并退出应用，不会执行到这里；macOS 安装完成，立即重启。
+    setState({ status: "ready", info });
+    await relaunchApp();
+  }, [relaunchApp]);
 
   const clearTransient = useCallback(() => {
     setState((prev) =>
@@ -268,14 +336,22 @@ export function useAppUpdater(): AppUpdater {
     setStartupFlow((prev) => (prev === "prompting" ? "dismissed" : prev));
   }, []);
 
+  const badge =
+    state.status === "available" ||
+    state.status === "downloading" ||
+    state.status === "downloaded" ||
+    state.status === "installing" ||
+    state.status === "ready";
+
   return {
     state,
     startupPromptVisible: isStartupPromptVisible(startupFlow, state),
     dismissStartupPrompt,
-    hasUpdateBadge: state.status === "available" || state.status === "ready",
+    hasUpdateBadge: badge,
     checkSilently,
     checkNow,
-    install,
+    download,
+    installAndRestart,
     relaunchApp,
     clearTransient,
   };

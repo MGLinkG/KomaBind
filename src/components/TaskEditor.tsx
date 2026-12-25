@@ -10,8 +10,11 @@ import { usePersistentState } from "@/lib/storage";
 import { usePrewarmProgress } from "@/lib/thumbnails";
 import {
   CHAPTER_COLORS,
+  chapterDisplayName,
   chapterFileStem,
+  chapterNumberPrefix,
   defaultChapterName,
+  hasChapterNumbering,
   selectionChapterImpact,
   type ChapterMoveTarget,
   type ChapterSelectionImpact,
@@ -54,7 +57,7 @@ interface TaskEditorProps {
     paths: string[],
     exportNow: boolean,
     autoNamed?: boolean,
-  ) => string | null;
+  ) => Promise<string | null>;
   /** 分话视图拖拽调整页归属：移入目标话、移出为未分组，可同时传入调整后的整本页序 */
   onMoveChapterPages: (
     paths: string[],
@@ -63,6 +66,8 @@ interface TaskEditorProps {
   ) => void;
   /** 话排序（拖拽手柄或右键上移/下移）：由上层调整顺序、自动重命名默认话并支持撤销 */
   onReorderChapters: (activeId: string, overId: string) => void;
+  /** 按当前排序为全部话添加或移除序号前缀（只改展示前缀，不改原名，可撤销） */
+  onSetChapterNumbering: (enabled: boolean) => void;
   /** 分话视图大图翻页范围（设置 → 更多选项） */
   chapterViewerScope: ChapterViewerScope;
   /** 应用非破坏性裁剪到指定页面集合（crop 为 null 表示恢复原图） */
@@ -71,6 +76,8 @@ interface TaskEditorProps {
   onRemoveChapter: (id: string) => void;
   onExportChapter: (id: string) => void;
   onExportAllChapters: () => void;
+  /** 合并话：把 sourceIds 话并入 targetId 话，name 为最终话名 */
+  onMergeChapters: (targetId: string, sourceIds: string[], name: string) => void;
   /** 轻量提示（如「未选择页面，已退出分话选择」） */
   onToast: (kind: "ok" | "err", text: string) => void;
 }
@@ -104,6 +111,7 @@ function ChapterNameDialog({
   pageCount,
   bookTitle,
   defaultName,
+  numberPrefix,
   impacts,
   busy,
   onCancel,
@@ -112,6 +120,8 @@ function ChapterNameDialog({
   pageCount: number;
   bookTitle: string;
   defaultName: string;
+  /** 任务已启用序号前缀时新话的展示前缀（如 `4. `），仅用于导出文件名预览 */
+  numberPrefix: string;
   /** 选中页从已有话移出 / 移空的影响 */
   impacts: ChapterSelectionImpact[];
   busy: boolean;
@@ -143,7 +153,7 @@ function ChapterNameDialog({
   }, []);
 
   const trimmed = draft.trim();
-  const fileName = `${chapterFileStem(bookTitle, trimmed || defaultName)}.cbz`;
+  const fileName = `${chapterFileStem(bookTitle, `${numberPrefix}${trimmed || defaultName}`)}.cbz`;
   const disabled = busy || !trimmed;
 
   return (
@@ -276,11 +286,13 @@ export default function TaskEditor({
   onCreateChapter,
   onMoveChapterPages,
   onReorderChapters,
+  onSetChapterNumbering,
   onCropPages,
   onRenameChapter,
   onRemoveChapter,
   onExportChapter,
   onExportAllChapters,
+  onMergeChapters,
   onToast,
   chapterViewerScope,
 }: TaskEditorProps) {
@@ -347,7 +359,8 @@ export default function TaskEditor({
     const map = new Map<string, ChapterBadge>();
     task.chapters.forEach((c, i) => {
       const color = i % CHAPTER_COLORS;
-      for (const p of c.paths) map.set(p, { name: c.name, color });
+      const displayName = chapterDisplayName(task.chapters, c);
+      for (const p of c.paths) map.set(p, { name: displayName, color });
     });
     return map;
   }, [task.chapters]);
@@ -434,29 +447,37 @@ export default function TaskEditor({
 
   const handleCreateChapter = (name: string, exportNow: boolean) => {
     const paths = task.pages.filter((p) => selected.has(p.path)).map((p) => p.path);
-    setChapterDialogOpen(false);
-    if (paths.length === 0) return;
+    if (paths.length === 0) {
+      setChapterDialogOpen(false);
+      return;
+    }
     // 弹窗内保持默认话名视为未改名的默认名（后续排序可自动重编号）；输入其他名称视为自定义名
     const autoNamed = name.trim() === defaultChapterName(task.chapters);
-    onCreateChapter(name, paths, exportNow, autoNamed);
-    setSelectMode(false);
-    setSelected(new Set());
+    // 重名时由上层弹出冲突弹窗；取消时返回 null，保留当前命名弹窗与勾选
+    void onCreateChapter(name, paths, exportNow, autoNamed).then((id) => {
+      if (!id) return;
+      setChapterDialogOpen(false);
+      setSelectMode(false);
+      setSelected(new Set());
+    });
   };
 
   /** 分话视图拖拽新建：用默认话名立即创建，创建成功后自动进入新话的话名编辑。 */
   const handleCreateChapterFromDrag = useCallback(
     (name: string, paths: string[]) => {
       if (paths.length === 0) return;
-      const id = onCreateChapter(name, paths, false, true);
-      if (id) setPendingRenameId(id);
+      void onCreateChapter(name, paths, false, true).then((id) => {
+        if (id) setPendingRenameId(id);
+      });
     },
     [onCreateChapter],
   );
 
   /** 未分组快捷入口：新建 0 页空话并自动进入话名编辑。 */
   const handleCreateEmptyChapter = useCallback(() => {
-    const id = onCreateChapter(defaultChapterName(task.chapters), [], false, true);
-    if (id) setPendingRenameId(id);
+    void onCreateChapter(defaultChapterName(task.chapters), [], false, true).then((id) => {
+      if (id) setPendingRenameId(id);
+    });
   }, [onCreateChapter, task.chapters]);
 
   const hasPages = task.pages.length > 0;
@@ -680,6 +701,7 @@ export default function TaskEditor({
           onMovePages={onMoveChapterPages}
           onReorderPages={onPagesChange}
           onReorderChapters={onReorderChapters}
+          onSetChapterNumbering={onSetChapterNumbering}
           onRemovePage={onRemovePage}
           onRenamePage={onRenamePage}
           onCropPage={handleCrop}
@@ -692,6 +714,7 @@ export default function TaskEditor({
           onRemoveChapter={onRemoveChapter}
           onExportChapter={onExportChapter}
           onExportAllChapters={onExportAllChapters}
+          onMergeChapters={onMergeChapters}
           onStartSelect={startSelect}
         />
       ) : (
@@ -758,6 +781,11 @@ export default function TaskEditor({
           pageCount={selected.size}
           bookTitle={task.title}
           defaultName={defaultChapterName(task.chapters)}
+          numberPrefix={
+            hasChapterNumbering(task.chapters)
+              ? chapterNumberPrefix(task.chapters.length, true)
+              : ""
+          }
           impacts={selectionImpacts}
           busy={busy}
           onCancel={() => setChapterDialogOpen(false)}

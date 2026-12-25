@@ -6,6 +6,7 @@ import {
   formatDownloadProgress,
   formatUpdateSize,
   isStartupPromptVisible,
+  isUpdateInProgressStatus,
   shouldAutoCheckUpdates,
   type UpdateState,
 } from "./updater";
@@ -91,20 +92,15 @@ describe("启动更新检测与提示弹窗状态", () => {
     expect(shouldAutoCheckUpdates(true)).toBe(false);
   });
 
-  it("仅启动静默检测触发的可用更新展示弹窗，并在下载/安装/失败时保持展示", () => {
+  it("仅启动静默检测触发的可用更新展示弹窗，并在下载/已下载/安装/失败时保持展示", () => {
     const cases: [UpdateState, boolean][] = [
       [{ status: "idle" }, false],
       [{ status: "checking" }, false],
       [{ status: "uptodate" }, false],
       [{ status: "available", info }, true],
-      [
-        { status: "downloading", info, downloaded: 10, total: 100, installing: false },
-        true,
-      ],
-      [
-        { status: "downloading", info, downloaded: 100, total: 100, installing: true },
-        true,
-      ],
+      [{ status: "downloading", info, downloaded: 10, total: 100 }, true],
+      [{ status: "downloaded", info }, true],
+      [{ status: "installing", info }, true],
       [{ status: "ready", info }, true],
       [{ status: "error", message: "网络错误", info }, true],
       [{ status: "error", message: "网络错误" }, false],
@@ -114,5 +110,17 @@ describe("启动更新检测与提示弹窗状态", () => {
       expect(isStartupPromptVisible("none", state), state.status).toBe(false);
       expect(isStartupPromptVisible("dismissed", state), state.status).toBe(false);
     }
+  });
+
+  it("下载/已下载/安装/待重启阶段视为更新进行中（禁止重新检查覆盖资源）", () => {
+    expect(isUpdateInProgressStatus("idle")).toBe(false);
+    expect(isUpdateInProgressStatus("checking")).toBe(false);
+    expect(isUpdateInProgressStatus("uptodate")).toBe(false);
+    expect(isUpdateInProgressStatus("available")).toBe(false);
+    expect(isUpdateInProgressStatus("error")).toBe(false);
+    expect(isUpdateInProgressStatus("downloading")).toBe(true);
+    expect(isUpdateInProgressStatus("downloaded")).toBe(true);
+    expect(isUpdateInProgressStatus("installing")).toBe(true);
+    expect(isUpdateInProgressStatus("ready")).toBe(true);
   });
 });

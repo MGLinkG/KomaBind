@@ -1,4 +1,5 @@
 mod access;
+mod cbz;
 mod comicinfo;
 mod crop;
 mod install_guard;
@@ -6,6 +7,7 @@ mod models;
 mod packer;
 mod scanner;
 mod thumbnails;
+mod workspace;
 
 use models::{ComicTask, CropRect, PackOptions, PackResult, PageImage};
 use serde::Serialize;
@@ -120,19 +122,22 @@ async fn pick_save_path(
     }
 }
 
-/// 拖拽路径分类结果：区分目录与可识别的图片文件。
+/// 拖拽路径分类结果：区分目录、可识别的图片文件与 CBZ 漫画包。
+/// 前端据此决定走「扫描文件夹」「创建任务」还是「导入 CBZ」。
 #[derive(Debug, Serialize)]
 struct DropPaths {
     dirs: Vec<String>,
     images: Vec<String>,
+    cbz: Vec<String>,
 }
 
-/// 拖拽路径分类：供前端决定走「扫描文件夹」还是「创建任务」。
+/// 拖拽路径分类：供前端决定走「扫描文件夹」「创建任务」还是「导入 CBZ」。
 /// 仅接受已由系统拖拽事件登记到会话白名单的路径，不会为未登记路径做磁盘探测。
 #[tauri::command]
 fn classify_drop_paths(paths: Vec<String>) -> DropPaths {
     let mut dirs = Vec::new();
     let mut images = Vec::new();
+    let mut cbz = Vec::new();
     for p in paths {
         let path = PathBuf::from(&p);
         if access::ensure_authorized(&path).is_err() {
@@ -142,9 +147,104 @@ fn classify_drop_paths(paths: Vec<String>) -> DropPaths {
             dirs.push(p);
         } else if path.is_file() && scanner::is_image_file(&path) {
             images.push(p);
+        } else if path.is_file() && scanner::is_cbz_file(&path) {
+            cbz.push(p);
         }
     }
-    DropPaths { dirs, images }
+    DropPaths { dirs, images, cbz }
+}
+
+/// 打开 CBZ 漫画包多选框（仅 .cbz）；选中的文件登记为可读文件。
+/// 标题与过滤器名称由前端按界面语言传入，未传时回退中文默认值。
+#[tauri::command]
+async fn pick_cbz_paths(
+    app: AppHandle,
+    title: Option<String>,
+    filter_label: Option<String>,
+) -> Result<Vec<String>, String> {
+    let filter_label = filter_label.unwrap_or_else(|| "CBZ 漫画包".to_string());
+    let mut builder = app.dialog().file().add_filter(filter_label, &["cbz"]);
+    if let Some(t) = title {
+        builder = builder.set_title(t);
+    }
+    let picked = builder.blocking_pick_files().unwrap_or_default();
+    let mut out = Vec::with_capacity(picked.len());
+    for file_path in picked {
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("无法解析所选 CBZ：{e}"))?;
+        access::allow_file(&path)?;
+        out.push(path.to_string_lossy().to_string());
+    }
+    Ok(out)
+}
+
+/// 检查所选 CBZ（只读目录与 ComicInfo）：返回每本的页数、子目录分组与回填书名。
+/// 只接受已登记的路径；解码与读取放在阻塞线程池执行，避免大包阻塞界面。
+#[tauri::command]
+async fn inspect_cbz(paths: Vec<String>) -> Result<Vec<cbz::CbzPreview>, String> {
+    for p in &paths {
+        access::ensure_authorized(Path::new(p))?;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(paths
+            .iter()
+            .map(|p| cbz::inspect_archive(Path::new(p)))
+            .collect())
+    })
+    .await
+    .map_err(|e| format!("CBZ 处理任务执行失败：{e}"))?
+}
+
+/// 导入所选 CBZ：逐个解压到应用缓存目录并生成任务；单本失败记录在结果中，不影响其他本。
+/// 只接受已登记的路径；解压放阻塞线程池，界面保持忙碌态可响应。
+#[tauri::command]
+async fn import_cbz(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<Vec<cbz::CbzImportResult>, String> {
+    for p in &paths {
+        access::ensure_authorized(Path::new(p))?;
+    }
+    let root = cbz::imports_root(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(paths
+            .iter()
+            .map(|p| cbz::import_one(Path::new(p), &root))
+            .collect())
+    })
+    .await
+    .map_err(|e| format!("CBZ 处理任务执行失败：{e}"))?
+}
+
+/// 按书名重命名导入时的原 CBZ 文件（只改文件名，不改内容）；重名策略由前端传入。
+/// 只接受已登记的原 CBZ 路径；成功后把会话白名单同步到新路径，供后续「覆盖原 CBZ」使用。
+#[tauri::command]
+async fn rename_cbz_files(
+    items: Vec<cbz::RenameCbzItem>,
+    on_conflict: Option<cbz::RenameConflictPolicy>,
+) -> Result<Vec<cbz::RenameCbzResult>, String> {
+    let policy = on_conflict.unwrap_or(cbz::RenameConflictPolicy::Suffix);
+    let mut canons = Vec::with_capacity(items.len());
+    for item in &items {
+        canons.push(access::ensure_authorized(Path::new(&item.path))?);
+    }
+    let results = tauri::async_runtime::spawn_blocking(move || {
+        items
+            .iter()
+            .map(|item| cbz::rename_source_archive(&item.path, &item.title, policy))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| format!("CBZ 处理任务执行失败：{e}"))?;
+    for (canon, r) in canons.iter().zip(results.iter()) {
+        if r.renamed {
+            if let Some(new_path) = r.new_path.as_deref() {
+                access::replace_file(canon, Path::new(new_path))?;
+            }
+        }
+    }
+    Ok(results)
 }
 
 /// 目录扫描入口：每个第一层子目录 = 一本；根目录散图另作一本。
@@ -378,6 +478,9 @@ fn set_tray_menu(app: AppHandle, show_label: String, quit_label: String) -> Resu
         .map_err(|e| format!("更新托盘菜单失败：{e}"))
 }
 
+/// 托盘菜单「退出」事件：通知前端先保存工作区再真正退出。
+const TRAY_QUIT_EVENT: &str = "tray-quit";
+
 /// 创建系统托盘图标：左键单击恢复主窗口，右键菜单提供「显示主窗口 / 退出 KomaBind」。
 /// Windows 位于通知区域，macOS 位于菜单栏；主窗口隐藏到托盘后任务仍保留在内存中。
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -391,7 +494,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("KomaBind")
         .on_menu_event(|app, event| match event.id().as_ref() {
             "tray-show" => focus_main_window(app),
-            "tray-quit" => app.exit(0),
+            "tray-quit" => {
+                // 先通知前端落盘工作区快照并退出；前端无响应时稍后兜底退出，避免卡在托盘。
+                let _ = app.emit(TRAY_QUIT_EVENT, ());
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    handle.exit(0);
+                });
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -503,6 +614,34 @@ pub fn run() {
                 });
             }
 
+            // CBZ 导入解压目录（应用数据目录，持久保留）：确保存在并放行读取，
+            // 供缩略图 / 预览 / 打包直接读取解压图片；同时按工作区快照清理不再被引用的孤立目录。
+            if let Ok(dir) = cbz::imports_root(&handle) {
+                match cbz::prepare_imports_root(&dir) {
+                    Ok(()) => {
+                        if let Err(e) = access::allow_root(&dir) {
+                            eprintln!("failed to authorize cbz imports dir: {e}");
+                        }
+                        if let Err(e) = app.asset_protocol_scope().allow_directory(&dir, true) {
+                            eprintln!("failed to allow asset access for cbz imports dir: {e}");
+                        }
+                        match workspace::cleanup_startup(&handle) {
+                            Ok(0) => {}
+                            Ok(n) => eprintln!("cleaned {n} orphan cbz import entries"),
+                            Err(e) => eprintln!("failed to clean orphan cbz imports: {e}"),
+                        }
+                    }
+                    Err(e) => eprintln!("failed to prepare cbz imports dir: {e}"),
+                }
+            }
+            // 旧版本把 CBZ 解压副本放在缓存目录且启动即清空，升级后顺手清理遗留占用。
+            if let Ok(cache) = handle.path().app_cache_dir() {
+                let old = cache.join(cbz::IMPORTS_SUBDIR);
+                if old.exists() {
+                    let _ = std::fs::remove_dir_all(old);
+                }
+            }
+
             // 安装文件守护：程序文件在运行期间被强制删除 / 移走时自动退出。
             spawn_install_guard(app.handle().clone());
             Ok(())
@@ -516,6 +655,10 @@ pub fn run() {
             collect_pages,
             collect_folder_imports,
             classify_drop_paths,
+            pick_cbz_paths,
+            inspect_cbz,
+            import_cbz,
+            rename_cbz_files,
             create_task,
             rename_page,
             sort_pages,
@@ -524,6 +667,10 @@ pub fn run() {
             get_thumbnail,
             thumb_cache_stats,
             clear_thumb_cache,
+            workspace::load_workspace,
+            workspace::save_workspace,
+            workspace::clear_workspace,
+            workspace::prune_workspace_imports,
             hide_to_tray,
             quit_app,
             set_tray_menu
@@ -556,7 +703,7 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// 拖拽分类：只接受已登记路径；目录归入 dirs，仅图片文件归入 images；普通文件、未登记路径与不存在的路径都忽略。
+    /// 拖拽分类：只接受已登记路径；目录归入 dirs，图片文件归入 images，.cbz 归入 cbz；普通文件、未登记路径与不存在的路径都忽略。
     #[test]
     fn classify_drop_paths_separates_dirs_and_images() {
         let dir = std::env::temp_dir().join(format!("koma-classify-{}", std::process::id()));
@@ -566,11 +713,14 @@ mod tests {
         fs::write(&img, b"x").unwrap();
         let txt = dir.join("note.txt");
         fs::write(&txt, b"x").unwrap();
+        let cbz = dir.join("vol1.CBZ");
+        fs::write(&cbz, b"x").unwrap();
         let missing = dir.join("missing.png");
 
         let all = vec![
             dir.to_string_lossy().to_string(),
             img.to_string_lossy().to_string(),
+            cbz.to_string_lossy().to_string(),
             txt.to_string_lossy().to_string(),
             missing.to_string_lossy().to_string(),
         ];
@@ -579,6 +729,7 @@ mod tests {
         let before = classify_drop_paths(all.clone());
         assert!(before.dirs.is_empty());
         assert!(before.images.is_empty());
+        assert!(before.cbz.is_empty());
 
         // 模拟原生对话框 / 系统拖拽事件登记：目录递归放行其下文件
         access::allow_root(&dir).unwrap();
@@ -586,6 +737,7 @@ mod tests {
 
         assert_eq!(r.dirs, vec![dir.to_string_lossy().to_string()]);
         assert_eq!(r.images, vec![img.to_string_lossy().to_string()]);
+        assert_eq!(r.cbz, vec![cbz.to_string_lossy().to_string()]);
 
         let _ = fs::remove_dir_all(&dir);
     }

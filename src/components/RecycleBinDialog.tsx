@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { dateLocale, useT } from "@/i18n";
-import { CHAPTER_COLORS } from "@/lib/chapters";
+import { CHAPTER_COLORS, chapterDisplayName } from "@/lib/chapters";
 import {
   entriesOfGroup,
   groupRecycleEntries,
@@ -102,7 +102,7 @@ function TaskPreview({
       for (const p of pages) used.add(p.path);
       list.push({
         key: c.id,
-        name: c.name,
+        name: chapterDisplayName(snapshot.chapters, c),
         color: i % CHAPTER_COLORS,
         pages,
       });

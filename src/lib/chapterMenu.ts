@@ -42,3 +42,23 @@ export function hasChapterOwnership(
 ): boolean {
   return paths.some((path) => ownerByPath.has(path));
 }
+
+/**
+ * 右键菜单滚动时的收起判定：菜单内部滚动（包括「添加到话」子菜单自身的滚轮与拖动滚动条）
+ * 不应收起菜单，否则长话列表无法滚动选择；只有菜单外部的滚动才收起。
+ */
+export function shouldDismissMenuOnScroll(target: unknown): boolean {
+  if (
+    target &&
+    typeof target === "object" &&
+    "closest" in target &&
+    typeof (target as { closest?: unknown }).closest === "function"
+  ) {
+    return (
+      (target as { closest: (selector: string) => unknown }).closest(
+        ".ctx-menu",
+      ) === null
+    );
+  }
+  return true;
+}

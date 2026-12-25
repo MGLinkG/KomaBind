@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
 import type { FolderImport } from "@/lib/api";
+import { ArchiveIcon } from "./Icons";
 
 interface AddSourceDialogProps {
   open: boolean;
   onClose: () => void;
   onPickImages: () => void;
   onPickFolder: () => void;
+  /** 从 CBZ 漫画包添加（多选 .cbz，解压后追加到当前任务） */
+  onPickCbz: () => void;
 }
 
-/** 添加图片第 1 步：用户选择加入当前任务的来源（多选图片文件 / 从文件夹批量添加）。 */
+/** 添加图片第 1 步：用户选择加入当前任务的来源（多选图片文件 / 从文件夹批量添加 / 从 CBZ 添加）。 */
 export function AddSourceDialog({
   open,
   onClose,
   onPickImages,
   onPickFolder,
+  onPickCbz,
 }: AddSourceDialogProps) {
   const t = useT();
   const firstRef = useRef<HTMLButtonElement>(null);
@@ -111,6 +115,18 @@ export function AddSourceDialog({
                 <span className="co-title">{t("从文件夹添加")}</span>
                 <span className="co-desc">
                   {t("递归读取文件夹内全部图片（按文件夹路径排序），批量追加到当前任务末尾")}
+                </span>
+              </span>
+            </button>
+
+            <button className="create-option" onClick={onPickCbz}>
+              <span className="co-icon" aria-hidden="true">
+                <ArchiveIcon size={18} />
+              </span>
+              <span className="co-text">
+                <span className="co-title">{t("从 CBZ 添加")}</span>
+                <span className="co-desc">
+                  {t("多选 .cbz 漫画包，解压后按包内路径排序追加到当前任务末尾")}
                 </span>
               </span>
             </button>

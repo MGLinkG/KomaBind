@@ -440,15 +440,12 @@ export const en = {
 
   // ===== 应用主流程（App.tsx）与提示条 =====
   "松开以导入": "Release to import",
-  "文件夹按「扫描文件夹」处理，图片将新建任务":
-    "Folders are scanned as a library; images create a new task",
   "松开以扫描文件夹": "Release to scan folder",
   "每个第一层子目录自动成为一本，批量打包":
     "Each top-level subfolder becomes one book, ready for batch packing",
   "松开以创建任务": "Release to create a task",
   "把图片合并为一本，松开后可确认任务名":
     "Images are merged into one book; you can confirm the title after releasing",
-  "仅支持文件夹或图片": "Only folders or images are supported",
   "支持 jpg / png / webp / gif / bmp 图片，拖入文件夹则扫描整库":
     "Supports jpg / png / webp / gif / bmp images; drop a folder to scan a whole library",
   "更新已安装，重启应用后生效": "Update installed. Restart the app to apply.",
@@ -469,8 +466,6 @@ export const en = {
   "选择要添加的漫画图片（可多选）": "Select comic images to add (multiple allowed)",
   "正在处理中，请稍候再拖入": "Still working, please drop again in a moment",
   "请先关闭设置窗口再拖入": "Close the settings window before dropping files",
-  "仅支持拖入文件夹或图片（jpg / png / webp / gif / bmp）":
-    "Only folders or images (jpg / png / webp / gif / bmp) can be dropped",
   "已创建「{{title}}」，共 {{n}} 页": 'Created "{{title}}" ({{n}} pages)',
   "已重命名为「{{name}}」": 'Renamed to "{{name}}"',
   "已移除「{{name}}」{{hint}}": 'Removed "{{name}}"{{hint}}',
@@ -776,4 +771,173 @@ export const en = {
     "No packable images found in the selected folders",
   "已添加 {{n}} 页并新建 {{ch}} 话": "Added {{n}} pages and created {{ch}} chapters",
   "（跳过 {{dups}} 页重复图片）": " (skipped {{dups}} duplicate pages)",
+
+  // ===== 分话序号前缀 =====
+  "添加序号前缀": "Add number prefixes",
+  "移除序号前缀": "Remove number prefixes",
+  "按当前排序为全部话添加「1. 原名」前缀，原话名不变":
+    "Add a \"1. Name\" prefix to every chapter in the current order; original names stay unchanged",
+  "移除全部话的序号前缀，原话名不变":
+    "Remove number prefixes from all chapters; original names stay unchanged",
+  "已按排序为 {{n}} 个话添加序号前缀":
+    "Added number prefixes to {{n}} chapters in the current order",
+  "已移除 {{n}} 个话的序号前缀": "Removed number prefixes from {{n}} chapters",
+
+  // ===== CBZ 导入 =====
+  "导入 CBZ": "Import CBZ",
+  "导入 CBZ 漫画包（可多选，每本一个任务）": "Import CBZ archives (multiple allowed, one task per file)",
+  "选择要导入的 CBZ 漫画包（可多选）": "Choose CBZ archives to import (multiple allowed)",
+  "导入 CBZ 漫画包": "Import CBZ archives",
+  "可多选 .cbz 文件，每个 CBZ 导入为一个任务；可按包内子文件夹建话，并回填 ComicInfo 元数据": "Pick one or more .cbz files; each becomes a task. Optionally create chapters per folder inside the archive and fill metadata from ComicInfo.",
+  "从 CBZ 添加": "Add from CBZ",
+  "多选 .cbz 漫画包，解压后按包内路径排序追加到当前任务末尾": "Pick one or more .cbz archives; after extraction, pages are sorted by their path inside the archive and appended to the end of the current task",
+  "已选 {{n}} 个 CBZ": "CBZ archives selected: {{n}}",
+  "{{pages}} 页 · {{failed}} 个无法导入": "{{pages}} pages · {{failed}} cannot be imported",
+  "含 ComicInfo 元数据": "includes ComicInfo metadata",
+  "读取失败": "Failed to read",
+  "所选 CBZ 包内没有子文件夹，全部图片归入未分组。": "The selected CBZ archives have no subfolders; all images go to Unassigned.",
+  "CBZ 内的图片会解压到应用缓存目录后再导入，原 CBZ 保持不变；导入后可拖拽排序、改名、裁剪或删除。": "Images inside each CBZ are extracted to the app cache folder before import; the original CBZ stays untouched. After import you can drag to reorder, rename, crop, or delete pages.",
+  "导入中…": "Importing…",
+  "导入 {{n}} 本（{{pages}} 页）": "Import {{n}} files ({{pages}} pages)",
+  "导入 {{n}} 本（{{pages}} 页，新建 {{ch}} 话）": "Import {{n}} files ({{pages}} pages, create {{ch}} chapters)",
+  "已导入 {{n}} 本 CBZ": "Imported {{n}} CBZ archives",
+  "已导入 {{n}} 本 CBZ（跳过 {{failed}} 个）": "Imported {{n}} CBZ archives (skipped {{failed}})",
+  "{{n}} 个 CBZ 未导入：{{err}}": "{{n}} CBZ archives were not imported: {{err}}",
+  "覆盖原 CBZ": "Overwrite original CBZ",
+  "忽略分话，把当前任务的全部页面写回导入时的原 CBZ": "Ignore chapters and write all pages of the current task back to the original CBZ imported from",
+  "覆盖原 CBZ 文件": "Overwrite original CBZ file",
+  "将用当前任务的全部页面覆盖原 CBZ 文件：{{path}}。覆盖后原文件内容会被替换，无法撤销。": "All pages of the current task will overwrite the original CBZ file: {{path}}. The original contents will be replaced and this cannot be undone.",
+  "按当前页序与打包选项写回整本（忽略分话分组）；先写临时文件再原子替换，中途失败不会损坏原文件。": "Writes the whole book in the current page order and pack options (chapter groups are ignored); it writes a temporary file first and then replaces atomically, so a failure never corrupts the original.",
+  "确认覆盖": "Overwrite",
+  "已覆盖原 CBZ：{{path}}": "Overwrote original CBZ: {{path}}",
+  "松开以导入 CBZ": "Release to import CBZ",
+  "每个 CBZ 导入为一个任务，松开后可确认页序与分话": "Each CBZ becomes a task; after dropping you can review pages and chapters",
+  "文件夹按「扫描文件夹」处理，图片新建任务，CBZ 导入为任务": "Folders are scanned as a library, images create a new task, and CBZ files are imported as tasks",
+  "仅支持文件夹、图片或 CBZ": "Only folders, images, or CBZ are supported",
+  "支持 jpg / png / webp / gif / bmp 图片与 .cbz 漫画包，拖入文件夹则扫描整库": "Supports jpg / png / webp / gif / bmp images and .cbz archives; drop a folder to scan a whole library",
+  "仅支持拖入文件夹、图片或 CBZ（jpg / png / webp / gif / bmp · .cbz）": "Only folders, images (jpg / png / webp / gif / bmp), or CBZ (.cbz) can be dropped",
+  "无法读取 CBZ 压缩包：{{err}}": "Failed to read CBZ archive: {{err}}",
+  "CBZ 已加密，无法导入": "The CBZ is encrypted and cannot be imported",
+  "CBZ 内没有可导入的图片": "No importable images found inside the CBZ",
+  "CBZ 内图片数量过多（超过 {{max}} 张）": "Too many images in the CBZ (more than {{max}})",
+  "CBZ 内图片解压后体积过大（超过 {{mb}} MB）": "Images inside the CBZ are too large after extraction (over {{mb}} MB)",
+  "解压「{{name}}」失败：{{err}}": "Failed to extract \"{{name}}\": {{err}}",
+  "创建导入目录失败：{{err}}": "Failed to create import directory: {{err}}",
+  "清理导入缓存失败：{{err}}": "Failed to clean the import cache: {{err}}",
+  "无法解析所选 CBZ：{{err}}": "Could not resolve the selected CBZ: {{err}}",
+  "CBZ 处理任务执行失败：{{err}}": "CBZ processing task failed: {{err}}",
+  "书名": "Title",
+  "{{name}} 的书名": "Title for {{name}}",
+  "为书名添加序号": "Add numbers to titles",
+  "按列表顺序在书名前加序号，可随时关闭还原；补零位数填 0 表示不补零。": "Prefix titles with numbers in list order; turn off anytime to restore. Set padding to 0 for no zero-padding.",
+  "起始序号": "Start number",
+  "补零位数": "Zero padding",
+  "分隔符": "Separator",
+  "示例：{{title}}": "Example: {{title}}",
+  "同步重命名原 CBZ 文件": "Also rename the original CBZ files",
+  "导入成功后把磁盘上的原 CBZ 文件改名为「新书名.cbz」（文件名未变时跳过）；只改文件名，不改文件内容。": "After a successful import, rename each original CBZ on disk to \"New title.cbz\" (skipped when the name is unchanged). Only the file name changes, not its contents.",
+  "重名时": "On name conflict",
+  "自动加后缀": "Add a suffix automatically",
+  "跳过并提示": "Skip and notify",
+  "覆盖同名文件": "Overwrite the existing file",
+  "覆盖会替换磁盘上同名的原 CBZ 文件，无法撤销。": "Overwriting replaces the existing same-named CBZ on disk and cannot be undone.",
+  "CBZ 内的图片会解压到应用缓存目录后再导入；原 CBZ 仅按上方设置重命名文件名，内容不变；导入后可拖拽排序、改名、裁剪或删除。": "Images inside each CBZ are extracted to the app cache folder before import; originals are only renamed as configured above, with contents unchanged. After import you can drag to reorder, rename, crop, or delete pages.",
+  "已重命名 {{m}} 个原 CBZ 文件": "Renamed {{m}} original CBZ files",
+  "{{n}} 个原 CBZ 未重命名：{{reason}}": "{{n}} original CBZ files were not renamed: {{reason}}",
+  "同名文件已存在，已跳过": "A file with that name already exists; skipped",
+  "原 CBZ 文件不存在：{{path}}": "Original CBZ file does not exist: {{path}}",
+  "无法重命名原 CBZ 文件：{{err}}": "Failed to rename the original CBZ file: {{err}}",
+  "无法重命名原 CBZ 文件：同名文件过多": "Failed to rename the original CBZ file: too many same-named files",
+
+  // ===== 工作区自动保存 / 更新重启恢复 =====
+  "自动保存任务失败：{{err}}": "Failed to auto-save tasks: {{err}}",
+  "读取上次任务失败：{{err}}": "Failed to load the tasks from last session: {{err}}",
+  "清除任务快照失败：{{err}}": "Failed to clear the task snapshot: {{err}}",
+  "已放弃恢复上次任务": "Discarded the restored tasks",
+  "未能恢复上次任务（跳过 {{missing}} 页缺失图片、{{dropped}} 个失效任务）":
+    "Could not restore last session's tasks (skipped {{missing}} missing page images and {{dropped}} invalid tasks)",
+  "放弃恢复": "Discard restore",
+  "已恢复上次的 {{n}} 个任务（跳过 {{missing}} 页缺失图片、{{dropped}} 个失效任务）":
+    "Restored {{n}} tasks from last session (skipped {{missing}} missing page images and {{dropped}} invalid tasks)",
+  "已恢复上次的 {{n}} 个任务": "Restored {{n}} tasks from last session",
+  "已关闭自动保存，并清除了已保存的任务快照":
+    "Auto-save turned off and the saved task snapshot was cleared",
+  "已清除保存的任务快照（当前任务不受影响，下次改动后会重新保存）":
+    "Cleared the saved task snapshot (current tasks are unaffected; they will be saved again after the next change)",
+  "正在处理中，请等待完成后再更新":
+    "An operation is in progress. Please wait for it to finish before updating.",
+  "已关闭任务自动保存，更新重启会丢失当前任务；请先开启自动保存或导出任务":
+    "Task auto-save is off, so restarting for the update would lose current tasks. Turn on auto-save or export your tasks first.",
+  "保存任务失败，已取消更新：{{err}}":
+    "Failed to save tasks; update cancelled: {{err}}",
+  "任务已保存，正在安装更新并重启…":
+    "Tasks saved. Installing the update and restarting…",
+  "任务自动保存": "Task auto-save",
+  "任务列表、页序、裁剪、分话、可选的原 CBZ 与打包选项会自动保存到本机应用数据目录。安装更新、重启或意外退出后，下次启动时自动恢复；关闭开关会停止自动保存并清除已保存的任务快照。":
+    "The task list, page order, crops, chapters, optional source CBZ and packing options are saved automatically to the local app data folder. After installing an update, restarting or an unexpected exit, they are restored automatically on next launch. Turning this off stops auto-save and clears the saved task snapshot.",
+  "自动保存当前任务": "Auto-save current tasks",
+  "任务改动后短暂延迟即保存到本机（不会上传）；更新重启前会再次保存，重启后自动恢复。":
+    "Changes are saved locally after a short delay (never uploaded); they are saved again before an update restart and restored afterwards.",
+  "已保存的任务快照": "Saved task snapshot",
+  "最近保存于 {{time}}": "Last saved {{time}}",
+  "当前没有已保存的任务快照。": "No saved task snapshot.",
+  "清空已保存任务": "Clear saved tasks",
+  "更新包先在应用内下载并校验签名，不会自动退出；下载完成后由你决定何时「重启并安装」，重启前会自动保存当前任务。":
+    "The update package is downloaded and signature-verified in the app without quitting; once downloaded you decide when to Restart & install, and current tasks are saved automatically before restarting.",
+  "先下载并校验更新包，不会自动退出；下载完成后可继续处理任务，由你决定何时重启安装。":
+    "Download and verify the update package first; the app will not quit automatically, and you can keep working until you choose to restart and install.",
+  "下载更新": "Download update",
+  "更新包正在后台下载并校验，期间可继续处理任务；完成后不会自动退出，由你决定何时重启安装。":
+    "The update package is downloading and verifying in the background while you keep working; it will not quit automatically, and you choose when to restart and install.",
+  "✓ 更新包已下载并校验完成": "✓ Update downloaded and verified",
+  "可继续处理任务；点击「重启并安装」前会自动保存当前 {{n}} 个任务，重启后自动恢复。":
+    "You can keep working; clicking Restart & install first saves the current {{n}} tasks and restores them after restarting.",
+  "可继续处理任务；点击「重启并安装」后应用会自动重启，当前任务会自动保存并在重启后恢复。":
+    "You can keep working; clicking Restart & install restarts the app, and current tasks are saved and restored automatically after restarting.",
+  "重启并安装": "Restart & install",
+  "正在安装更新并重启…": "Installing update and restarting…",
+  "当前任务已自动保存，重启完成后会自动恢复；请勿关闭应用或强制退出。":
+    "Current tasks have been saved automatically and will be restored after restarting; do not close or force-quit the app.",
+  "v{{version}} 已替换当前版本，当前运行的仍是旧版本。重启前会先保存当前任务，重启后自动恢复。":
+    "v{{version}} has replaced the current version, but the old version is still running. Current tasks are saved before restarting and restored afterwards.",
+  "重启前会自动保存 {{n}} 个任务":
+    "{{n}} tasks will be saved automatically before restarting",
+  "更新已安装，但自动重启失败": "Update installed, but automatic restart failed",
+  "更新下载失败": "Update download failed",
+  "重试重启": "Retry restart",
+  "重试安装": "Retry install",
+  "重试下载": "Retry download",
+  "v{{version}} 已下载并校验完成": "v{{version}} downloaded and verified",
+  "更新包已下载并校验完成，可继续处理任务；点击「重启并安装」后应用会先自动保存当前 {{n}} 个任务，重启后自动恢复。":
+    "The update package is downloaded and verified, and you can keep working; Restart & install saves the current {{n}} tasks first and restores them after restarting.",
+  "更新包已下载并校验完成，可继续处理任务；点击「重启并安装」后应用会自动重启，当前任务会自动保存并在重启后恢复。":
+    "The update package is downloaded and verified, and you can keep working; Restart & install restarts the app, and current tasks are saved and restored automatically after restarting.",
+  "获取应用数据目录失败：{{err}}": "Failed to get the app data folder: {{err}}",
+  "保存任务快照失败：{{err}}": "Failed to save the task snapshot: {{err}}",
+  "读取任务快照失败：{{err}}": "Failed to load the task snapshot: {{err}}",
+  // ===== 合并话 / 重名冲突弹窗 =====
+  "已合并 {{n}} 话为「{{name}}」（共 {{pages}} 页）": "{{n}} chapters merged into \"{{name}}\" ({{pages}} pages total)",
+  "至少需要两话才能合并": "At least two chapters are required to merge",
+  "把其他话并入「{{name}}」，可选择保留哪一话名或另起名称": "Merge other chapters into \"{{name}}\"; keep a chapter name or enter a new one",
+  "合并话…": "Merge chapters…",
+  "合并话": "Merge chapters",
+  "选择要并入「{{name}}」的其他话；合并后页面按整本页序排列，未分组页不受影响。": "Choose other chapters to merge into \"{{name}}\"; merged pages follow the book page order, and unassigned pages are unaffected.",
+  "要合并的话": "Chapters to merge",
+  "没有可合并的其他话。": "No other chapters to merge.",
+  "请至少选择 1 个要合并的话": "Select at least 1 chapter to merge",
+  "已选 {{n}} 话，合并后共 {{pages}} 页": "{{n}} selected to merge · {{pages}} pages after merging",
+  "合并后话名": "Merged chapter name",
+  "沿用原话名：": "Keep an existing name:",
+  "沿用「{{name}}」": "Use \"{{name}}\"",
+  "默认保留当前话名；可点击其他话名或直接输入新名称。与保留的话重名时会弹出提示，不修改则自动追加「 (2)」后缀。": "Defaults to the current chapter name; click another chapter name or type a new one. If it matches a remaining chapter, a prompt appears and leaving it unchanged appends a \" (2)\" suffix.",
+  "合并 {{n}} 话": "Merge {{n}} chapters",
+  "任务名称重复": "Duplicate task title",
+  "话名重复": "Duplicate chapter name",
+  "已存在同名任务「{{name}}」，请修改名称。": "A task titled \"{{name}}\" already exists. Please choose another name.",
+  "已存在同名话「{{name}}」，请修改名称。": "A chapter named \"{{name}}\" already exists. Please choose another name.",
+  "任务名": "Task title",
+  "请输入名称。": "Please enter a name.",
+  "当前名称仍重复，继续后将自动改为「{{name}}」。": "This name is still duplicated; continuing will rename it to \"{{name}}\" automatically.",
+  "名称可用，继续后将使用「{{name}}」。": "Name available; continuing will use \"{{name}}\".",
+  "重名比较会忽略首尾空白与大小写。": "Duplicate checks ignore surrounding spaces and letter case.",
 };

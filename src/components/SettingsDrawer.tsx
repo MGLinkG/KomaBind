@@ -4,6 +4,7 @@ import Switch from "./Switch";
 import { useT, type TKey } from "@/i18n";
 import {
   CHAPTER_COLORS,
+  chapterDisplayName,
   chapterRangeLabel,
   pagesOfChapter,
   unassignedPages,
@@ -167,14 +168,15 @@ export default function SettingsDrawer({
                 <ul className="drawer-chapter-list">
                   {task.chapters.map((c, i) => {
                     const count = pagesOfChapter(task.pages, c).length;
+                    const displayName = chapterDisplayName(task.chapters, c);
                     return (
                       <li
                         key={c.id}
                         className={`drawer-chapter-item ch-${i % CHAPTER_COLORS}`}
                       >
                         <span className="cg-dot" aria-hidden="true" />
-                        <span className="dci-name" title={c.name}>
-                          {c.name}
+                        <span className="dci-name" title={displayName}>
+                          {displayName}
                         </span>
                         <span className="dci-meta">
                           {count === 0
