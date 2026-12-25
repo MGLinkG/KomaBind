@@ -1,6 +1,6 @@
 [package]
 name = "koma-bind"
-version = "0.1.10"
+version = "0.1.11"
 description = "把散页漫画图片打包成 CBZ"
 authors = ["KomaBind contributors"]
 license = "MIT"
@@ -29,9 +29,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# STORE-only ZIP writer (no recompression), keeps CBZ lean and fast.
-# 仅使用 zip 9 的写入（ZipWriter / Stored），不启用解压特性；升级以消除扫描器对 2.x 的告警。
-zip = { version = "9", default-features = false }
+# STORE 写入 + deflate 解压读取（导入 CBZ 用；纯 Rust zlib-rs 后端，不引入 C 依赖）。
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 walkdir = "2"
 natord = "1"
 # 缩略图解码 / 缩放：仅启用漫画支持的 5 种图片格式，不引入额外编解码器。
