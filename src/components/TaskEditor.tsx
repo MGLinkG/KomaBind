@@ -47,14 +47,22 @@ interface TaskEditorProps {
   onRemovePage: (index: number) => void;
   onRenamePage: (index: number, newStem: string) => void;
   onOptionsChange: (patch: Partial<PackOptions>) => void;
-  /** 创建一话：name 话名，paths 选中页路径（整本页序），exportNow 是否立即导出 CBZ；返回新话 id */
-  onCreateChapter: (name: string, paths: string[], exportNow: boolean) => string | null;
+  /** 创建一话：name 话名，paths 选中页路径（整本页序），exportNow 是否立即导出 CBZ；
+   *  autoNamed 为 true 时标记为系统默认名（排序后参与自动重编号）；返回新话 id */
+  onCreateChapter: (
+    name: string,
+    paths: string[],
+    exportNow: boolean,
+    autoNamed?: boolean,
+  ) => string | null;
   /** 分话视图拖拽调整页归属：移入目标话、移出为未分组，可同时传入调整后的整本页序 */
   onMoveChapterPages: (
     paths: string[],
     target: ChapterMoveTarget,
     nextPages?: PageImage[],
   ) => void;
+  /** 话排序（拖拽手柄或右键上移/下移）：由上层调整顺序、自动重命名默认话并支持撤销 */
+  onReorderChapters: (activeId: string, overId: string) => void;
   /** 分话视图大图翻页范围（设置 → 更多选项） */
   chapterViewerScope: ChapterViewerScope;
   /** 应用非破坏性裁剪到指定页面集合（crop 为 null 表示恢复原图） */
@@ -267,6 +275,7 @@ export default function TaskEditor({
   onOptionsChange,
   onCreateChapter,
   onMoveChapterPages,
+  onReorderChapters,
   onCropPages,
   onRenameChapter,
   onRemoveChapter,
@@ -427,7 +436,9 @@ export default function TaskEditor({
     const paths = task.pages.filter((p) => selected.has(p.path)).map((p) => p.path);
     setChapterDialogOpen(false);
     if (paths.length === 0) return;
-    onCreateChapter(name, paths, exportNow);
+    // 弹窗内保持默认话名视为未改名的默认名（后续排序可自动重编号）；输入其他名称视为自定义名
+    const autoNamed = name.trim() === defaultChapterName(task.chapters);
+    onCreateChapter(name, paths, exportNow, autoNamed);
     setSelectMode(false);
     setSelected(new Set());
   };
@@ -436,7 +447,7 @@ export default function TaskEditor({
   const handleCreateChapterFromDrag = useCallback(
     (name: string, paths: string[]) => {
       if (paths.length === 0) return;
-      const id = onCreateChapter(name, paths, false);
+      const id = onCreateChapter(name, paths, false, true);
       if (id) setPendingRenameId(id);
     },
     [onCreateChapter],
@@ -444,7 +455,7 @@ export default function TaskEditor({
 
   /** 未分组快捷入口：新建 0 页空话并自动进入话名编辑。 */
   const handleCreateEmptyChapter = useCallback(() => {
-    const id = onCreateChapter(defaultChapterName(task.chapters), [], false);
+    const id = onCreateChapter(defaultChapterName(task.chapters), [], false, true);
     if (id) setPendingRenameId(id);
   }, [onCreateChapter, task.chapters]);
 
@@ -668,6 +679,7 @@ export default function TaskEditor({
           onExitSelectMode={exitSelectMode}
           onMovePages={onMoveChapterPages}
           onReorderPages={onPagesChange}
+          onReorderChapters={onReorderChapters}
           onRemovePage={onRemovePage}
           onRenamePage={onRenamePage}
           onCropPage={handleCrop}

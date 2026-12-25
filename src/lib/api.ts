@@ -36,6 +36,26 @@ export function collectPages(paths: string[]): Promise<PageImage[]> {
   return invokeCmd<PageImage[]>("collect_pages", { paths });
 }
 
+/** 文件夹导入的第一层子目录分组（用于「每个子文件夹建一话」）。 */
+export interface FolderImportGroup {
+  name: string;
+  pages: PageImage[];
+}
+
+/** 一次「从文件夹添加」的收集结果：pages 按相对路径自然排序，groups/loose 供建话使用。 */
+export interface FolderImport {
+  path: string;
+  name: string;
+  pages: PageImage[];
+  groups: FolderImportGroup[];
+  loose: PageImage[];
+}
+
+/** 批量收集所选文件夹（递归）图片：按相对路径自然排序并按第一层子目录分组。 */
+export function collectFolderImports(paths: string[]): Promise<FolderImport[]> {
+  return invokeCmd<FolderImport[]>("collect_folder_imports", { paths });
+}
+
 /** 创建任务：使用预先扫描好的页面与用户确认的任务名。 */
 export async function createTask(
   title: string,
@@ -132,6 +152,13 @@ export function setTrayMenu(showLabel: string, quitLabel: string): Promise<void>
 /** 选择一个目录（用于目录扫描或输出目录）。 */
 export async function pickDirectory(title?: string): Promise<string | null> {
   return invokeCmd<string | null>("pick_directory", { title: title ?? null });
+}
+
+/** 选择多个文件夹（用于「从文件夹批量添加图片」）。 */
+export async function pickFolders(
+  title = tr("选择要添加的文件夹（可多选）"),
+): Promise<string[]> {
+  return invokeCmd<string[]>("pick_folders", { title });
 }
 
 /** 手动建任务 / 追加图片：可多选图片文件。 */

@@ -582,6 +582,11 @@ export const de: Dict = {
   "新建话并移入 {{n}} 页": "Neues Kapitel mit {{n}} Seiten",
   "页面操作": "Seitenaktionen",
   "分话操作": "Kapitelaktionen",
+  "话操作": "Kapiteloptionen",
+  "拖动调整话顺序": "Zum Umsortieren der Kapitel ziehen",
+  "拖动调整话顺序：{{name}}": "Zum Umsortieren des Kapitels ziehen: {{name}}",
+  "已调整话顺序": "Kapitelreihenfolge geändert",
+  "已调整话顺序，并自动重命名 {{n}} 个默认话": "Kapitelreihenfolge geändert und {{n}} Standard-Kapitelnamen automatisch umbenannt",
   "没有可添加的话": "Kein Kapitel zum Hinzufügen",
   "回收站": "Papierkorb",
   "回收站（{{n}} 项）": "Papierkorb ({{n}} Einträge)",
@@ -625,4 +630,26 @@ export const de: Dict = {
   "（同 id 任务已存在，已另建为独立任务）": " (eine Aufgabe mit derselben ID existiert; als separate Aufgabe wiederhergestellt)",
   "已彻底删除 {{n}} 项（未改动磁盘文件）": "{{n}} Einträge endgültig gelöscht (Dateien auf dem Datenträger unverändert)",
   "已清空回收站（{{n}} 项），未改动磁盘文件": "Papierkorb geleert ({{n}} Einträge), Dateien auf dem Datenträger unverändert",
+  "选择要添加的图片来源：": "Bildquelle zum Hinzufügen wählen:",
+  "可多选图片文件，按文件名自然排序，追加到当前任务末尾":
+    "Mehrere Bilddateien auswählbar; sie werden natürlich nach Dateiname sortiert und am Ende der aktuellen Aufgabe angehängt",
+  "从文件夹添加": "Aus Ordner hinzufügen",
+  "递归读取文件夹内全部图片（按文件夹路径排序），批量追加到当前任务末尾":
+    "Alle Bilder eines Ordners rekursiv lesen (nach Ordnerpfad sortiert) und gesammelt am Ende der aktuellen Aufgabe anhängen",
+  "已选 {{n}} 个文件夹": "{{n}} Ordner ausgewählt",
+  "{{n}} 个子文件夹": "{{n}} Unterordner",
+  "每个子文件夹建一话": "Pro Unterordner ein Kapitel erstellen",
+  "识别到 {{n}} 个子文件夹，将各新建一话（默认话名）；根目录散图归入未分组。":
+    "{{n}} Unterordner erkannt; jeder wird ein neues Kapitel (Standardnamen). Lose Bilder im Ordnerstamm kommen zu Nicht zugeordnet.",
+  "所选文件夹没有子文件夹，全部图片将归入未分组。":
+    "Die ausgewählten Ordner enthalten keine Unterordner; alle Bilder kommen zu Nicht zugeordnet.",
+  "新图片追加到当前任务末尾；已在任务中的图片会自动跳过。":
+    "Neue Bilder werden am Ende der aktuellen Aufgabe angehängt; bereits enthaltene Bilder werden automatisch übersprungen.",
+  "添加 {{n}} 页": "{{n}} Seiten hinzufügen",
+  "添加 {{n}} 页并新建 {{ch}} 话": "{{n}} Seiten hinzufügen und {{ch}} Kapitel erstellen",
+  "添加中…": "Wird hinzugefügt…",
+  "选择要添加的文件夹（可多选）": "Ordner zum Hinzufügen wählen (Mehrfachauswahl möglich)",
+  "所选文件夹里没有可打包的图片": "In den ausgewählten Ordnern wurden keine packbaren Bilder gefunden",
+  "已添加 {{n}} 页并新建 {{ch}} 话": "{{n}} Seiten hinzugefügt und {{ch}} Kapitel erstellt",
+  "（跳过 {{dups}} 页重复图片）": " ({{dups}} doppelte Seiten übersprungen)",
 };

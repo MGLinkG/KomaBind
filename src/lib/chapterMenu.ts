@@ -2,19 +2,22 @@ import type { Chapter } from "@/types";
 
 /**
  * 右键菜单操作涉及的目标页面集合（按分话视图显示顺序）：
- * - 选择分话模式下，若右键命中的页已被勾选，则操作为全部已选页（可跨多个话）；
- * - 否则只操作右键命中的这一页。
+ * - 选择分话模式下，只要已有勾选，右键任意位置（已选页 / 未选页 / 话头部 / 空白）
+ *   均操作全部已选页（可跨多个话）；
+ * - 否则只操作右键命中的这一页；命中空白/头部且未在选择勾选时返回空集合。
  */
 export function resolveContextPaths(
-  pagePath: string,
+  pagePath: string | null,
   selecting: boolean,
   selectedPaths: ReadonlySet<string>,
   displayOrder: readonly string[],
 ): string[] {
-  if (selecting && selectedPaths.has(pagePath)) {
-    return displayOrder.filter((path) => selectedPaths.has(path));
+  if (selecting && selectedPaths.size > 0) {
+    const picked = displayOrder.filter((path) => selectedPaths.has(path));
+    // 勾选路径全部已失效（不在当前页面列表）时回退到右键命中的单页
+    if (picked.length > 0) return picked;
   }
-  return [pagePath];
+  return pagePath ? [pagePath] : [];
 }
 
 /**

@@ -39,6 +39,25 @@ async fn pick_directory(app: AppHandle, title: Option<String>) -> Result<Option<
     }
 }
 
+/// 打开多文件夹选择框（用于「从文件夹批量添加图片」）；选中的目录登记为可读根目录。
+#[tauri::command]
+async fn pick_folders(app: AppHandle, title: Option<String>) -> Result<Vec<String>, String> {
+    let mut builder = app.dialog().file();
+    if let Some(t) = title {
+        builder = builder.set_title(t);
+    }
+    let picked = builder.blocking_pick_folders().unwrap_or_default();
+    let mut out = Vec::with_capacity(picked.len());
+    for file_path in picked {
+        let path = file_path
+            .into_path()
+            .map_err(|e| format!("无法解析所选目录：{e}"))?;
+        access::allow_root(&path)?;
+        out.push(path.to_string_lossy().to_string());
+    }
+    Ok(out)
+}
+
 /// 打开图片多选框（仅图片扩展名）；选中的文件登记为可读文件。
 /// 标题与过滤器名称由前端按界面语言传入，未传时回退中文默认值。
 #[tauri::command]
@@ -164,6 +183,29 @@ fn collect_pages(app: AppHandle, paths: Vec<String>) -> Result<Vec<PageImage>, S
         }
     }
     Ok(pages)
+}
+
+/// 收集所选文件夹（可多选、递归）的图片：各自按相对路径自然排序并给出第一层子目录分组。
+/// 只接受已登记路径；成功后放行所选目录的 asset 读取权限。
+#[tauri::command]
+fn collect_folder_imports(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<Vec<scanner::FolderImport>, String> {
+    let roots: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    for p in &roots {
+        access::ensure_authorized(p)?;
+    }
+    let imports = scanner::collect_folder_imports(&roots)?;
+    let scope = app.asset_protocol_scope();
+    for p in &roots {
+        if p.is_dir() {
+            scope
+                .allow_directory(p, true)
+                .map_err(|e| format!("授权读取所选目录失败：{e}"))?;
+        }
+    }
+    Ok(imports)
 }
 
 /// 创建任务：使用预先扫描好的页面与用户确认的任务名。
@@ -467,10 +509,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             pick_directory,
+            pick_folders,
             pick_import_paths,
             pick_save_path,
             scan_directory,
             collect_pages,
+            collect_folder_imports,
             classify_drop_paths,
             create_task,
             rename_page,

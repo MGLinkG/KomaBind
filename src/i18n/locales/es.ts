@@ -582,6 +582,11 @@ export const es: Dict = {
   "新建话并移入 {{n}} 页": "Nuevo capítulo con {{n}} páginas",
   "页面操作": "Acciones de la página",
   "分话操作": "Acciones del capítulo",
+  "话操作": "Opciones del capítulo",
+  "拖动调整话顺序": "Arrastra para reordenar los capítulos",
+  "拖动调整话顺序：{{name}}": "Arrastra para reordenar el capítulo: {{name}}",
+  "已调整话顺序": "Orden de capítulos actualizado",
+  "已调整话顺序，并自动重命名 {{n}} 个默认话": "Orden de capítulos actualizado y {{n}} capítulo(s) con nombre predeterminado renombrado(s) automáticamente",
   "没有可添加的话": "No hay capítulos donde añadir",
   "回收站": "Papelera",
   "回收站（{{n}} 项）": "Papelera ({{n}} elementos)",
@@ -625,4 +630,26 @@ export const es: Dict = {
   "（同 id 任务已存在，已另建为独立任务）": " (ya existe una tarea con el mismo ID; se restauró como tarea independiente)",
   "已彻底删除 {{n}} 项（未改动磁盘文件）": "{{n}} elementos eliminados definitivamente (archivos originales intactos)",
   "已清空回收站（{{n}} 项），未改动磁盘文件": "Papelera vaciada ({{n}} elementos); archivos originales intactos",
+  "选择要添加的图片来源：": "Elige el origen de las imágenes que quieres añadir:",
+  "可多选图片文件，按文件名自然排序，追加到当前任务末尾":
+    "Puedes seleccionar varios archivos de imagen; se ordenan de forma natural por nombre y se añaden al final de la tarea actual",
+  "从文件夹添加": "Añadir desde carpeta",
+  "递归读取文件夹内全部图片（按文件夹路径排序），批量追加到当前任务末尾":
+    "Lee de forma recursiva todas las imágenes de una carpeta (ordenadas por ruta de carpeta) y las añade al final de la tarea actual",
+  "已选 {{n}} 个文件夹": "{{n}} carpetas seleccionadas",
+  "{{n}} 个子文件夹": "{{n}} subcarpetas",
+  "每个子文件夹建一话": "Crear un capítulo por subcarpeta",
+  "识别到 {{n}} 个子文件夹，将各新建一话（默认话名）；根目录散图归入未分组。":
+    "Se detectaron {{n}} subcarpetas; cada una creará un capítulo nuevo (nombres predeterminados). Las imágenes sueltas en la raíz de la carpeta van a Sin asignar.",
+  "所选文件夹没有子文件夹，全部图片将归入未分组。":
+    "Las carpetas seleccionadas no tienen subcarpetas; todas las imágenes irán a Sin asignar.",
+  "新图片追加到当前任务末尾；已在任务中的图片会自动跳过。":
+    "Las imágenes nuevas se añaden al final de la tarea actual; las que ya están en la tarea se omiten automáticamente.",
+  "添加 {{n}} 页": "Añadir {{n}} páginas",
+  "添加 {{n}} 页并新建 {{ch}} 话": "Añadir {{n}} páginas y crear {{ch}} capítulos",
+  "添加中…": "Añadiendo…",
+  "选择要添加的文件夹（可多选）": "Elegir carpetas para añadir (varias posibles)",
+  "所选文件夹里没有可打包的图片": "No se encontraron imágenes empaquetables en las carpetas seleccionadas",
+  "已添加 {{n}} 页并新建 {{ch}} 话": "Se añadieron {{n}} páginas y se crearon {{ch}} capítulos",
+  "（跳过 {{dups}} 页重复图片）": " ({{dups}} páginas duplicadas omitidas)",
 };

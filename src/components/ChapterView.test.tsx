@@ -30,17 +30,21 @@ function makeTask(chapters: Chapter[] = []): ComicTask {
   };
 }
 
-function render(task: ComicTask): string {
+function render(
+  task: ComicTask,
+  opts: { selectMode?: boolean; selectedPaths?: Set<string> } = {},
+): string {
   return renderToStaticMarkup(
     <ChapterView
       task={task}
       busy={false}
-      selectMode={false}
-      selectedPaths={new Set()}
+      selectMode={opts.selectMode ?? false}
+      selectedPaths={opts.selectedPaths ?? new Set()}
       onSelectionChange={noop}
       onExitSelectMode={noop}
       onMovePages={noop}
       onReorderPages={noop}
+      onReorderChapters={noop}
       onRemovePage={noop}
       onRenamePage={noop}
       onCropPage={noop}
@@ -160,5 +164,87 @@ describe("分话视图：右键图片添加到已有话", () => {
     expect(translate("页面操作")).toBe("Page actions");
     expect(translate("分话操作")).toBe("Chapter actions");
     expect(translate("没有可添加的话")).toBe("No chapter to add to");
+  });
+});
+
+describe("分话视图：话排序与右键统一批量范围", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  const sortedTask = () =>
+    makeTask([
+      { id: "ch_1", name: "第一话", paths: ["/comic/001.jpg"], autoName: true },
+      { id: "ch_2", name: "第二话", paths: ["/comic/002.jpg"], autoName: true },
+    ]);
+
+  it("每个话分组带 data-chapter-id 与拖拽手柄，非选择模式下可拖动排序", () => {
+    const html = render(sortedTask());
+    expect(html).toMatch(/<section[^>]*data-chapter-id="ch_1"/);
+    expect(html).toMatch(/<section[^>]*data-chapter-id="ch_2"/);
+    const handles = html.match(/<button[^>]*class="cg-drag-handle"[^>]*>/g) ?? [];
+    expect(handles).toHaveLength(2);
+    expect(handles[0]).toContain('title="拖动调整话顺序"');
+    expect(handles[0]).toContain('aria-label="拖动调整话顺序：第一话"');
+    expect(handles[0]).not.toMatch(/\sdisabled=""/);
+  });
+
+  it("选择模式或只有一个话时禁用手柄；未分组不参与排序（无 data-chapter-id）", () => {
+    const single = render(
+      makeTask([{ id: "ch_1", name: "第一话", paths: [], autoName: true }]),
+    );
+    const singleHandle =
+      single.match(/<button[^>]*class="cg-drag-handle"[^>]*>/)?.[0] ?? "";
+    expect(singleHandle).toMatch(/\sdisabled=""/);
+
+    const selecting = render(sortedTask(), {
+      selectMode: true,
+      selectedPaths: new Set(["/comic/001.jpg"]),
+    });
+    const selectingHandles =
+      selecting.match(/<button[^>]*class="cg-drag-handle"[^>]*>/g) ?? [];
+    expect(selectingHandles).toHaveLength(2);
+    for (const h of selectingHandles) expect(h).toMatch(/\sdisabled=""/);
+    // 未分组区域不带 data-chapter-id
+    expect(selecting).not.toMatch(/data-chapter-id="unassigned"/);
+  });
+
+  it("源码接入：话排序 SortableContext、拖拽类型隔离、右键上移/下移与批量范围提示", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain("verticalListSortingStrategy");
+    expect(src).toContain("CHAPTER_SORT_PREFIX");
+    expect(src).toContain("chapterSortId(chapter.id)");
+    expect(src).toMatch(/StartsWith\(CHAPTER_SORT_PREFIX\)|startsWith\(CHAPTER_SORT_PREFIX\)/);
+    expect(src).toContain("disabled: sortDisabled");
+    expect(src).toContain("data-chapter-id={chapter.id}");
+    expect(src).toContain("data-chapter-id");
+    // 话头部右键菜单：上移/下移
+    expect(src).toContain("handleMoveChapter(menuChapter.id, -1)");
+    expect(src).toContain("handleMoveChapter(menuChapter.id, 1)");
+    expect(src).toContain('t("上移")');
+    expect(src).toContain('t("下移")');
+    // 批量范围提示（已选 N 页）
+    expect(src).toContain('t("已选 {{n}} 页", { n: menuPaths.length })');
+    // 选择模式右键空白/头部也解析为批量菜单目标
+    expect(src).toContain("const menuFromSelection =");
+    expect(src).toContain("selecting && selectedPaths.size > 0 && menuPaths.length > 0");
+    expect(src).toContain("resolveContextPaths(\n            menu.pagePath,");
+    // 双击话名进入改名（选择模式/忙碌时忽略）
+    expect(src).toMatch(
+      /className="cg-name"[\s\S]*onDoubleClick=\{\(e\) => \{[\s\S]*?if \(actionsDisabled\) return;[\s\S]*?startRename\(\);/,
+    );
+  });
+
+  it("英文界面新增文案已本地化", () => {
+    setLanguagePref("en");
+    expect(translate("话操作")).toBe("Chapter options");
+    expect(translate("拖动调整话顺序")).toBe("Drag to reorder chapters");
+    expect(translate("拖动调整话顺序：{{name}}", { name: "Ch 1" })).toBe(
+      "Drag to reorder chapter: Ch 1",
+    );
+    expect(translate("已调整话顺序")).toBe("Chapter order updated");
+    expect(
+      translate("已调整话顺序，并自动重命名 {{n}} 个默认话", { n: 2 }),
+    ).toBe("Chapter order updated and 2 default chapter name(s) auto-renamed");
   });
 });

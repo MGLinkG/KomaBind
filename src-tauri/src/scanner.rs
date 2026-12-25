@@ -1,4 +1,5 @@
 use crate::models::{ComicTask, PageImage, ReadingDirection};
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -162,6 +163,137 @@ pub fn scan_root(root: &Path) -> Result<Vec<ComicTask>, String> {
     }
 
     Ok(tasks)
+}
+
+/// 一次「从文件夹添加」的收集结果：按相对路径自然排序，同时给出第一层子目录分组。
+#[derive(Debug, Clone, Serialize)]
+pub struct FolderImport {
+    /// 所选文件夹的绝对路径
+    pub path: String,
+    /// 文件夹显示名
+    pub name: String,
+    /// 递归收集的全部图片（按相对路径自然排序，同一子文件夹连续）
+    pub pages: Vec<PageImage>,
+    /// 第一层子目录分组（仅包含有图片的子目录，按首次出现顺序）
+    pub groups: Vec<FolderGroup>,
+    /// 文件夹根目录直接包含的图片（未分组）
+    pub loose: Vec<PageImage>,
+}
+
+/// 文件夹导入中的第一层子目录分组（用于「每个子文件夹建一话」）。
+#[derive(Debug, Clone, Serialize)]
+pub struct FolderGroup {
+    pub name: String,
+    pub pages: Vec<PageImage>,
+}
+
+/// 按相对路径逐级自然比较：同一子目录的图片连续排列（ch2 排在 ch10 前）。
+fn compare_relative_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut ai = a.components();
+    let mut bi = b.components();
+    loop {
+        match (ai.next(), bi.next()) {
+            (Some(x), Some(y)) => {
+                let xs = x.as_os_str().to_string_lossy();
+                let ys = y.as_os_str().to_string_lossy();
+                let ord = natord::compare(&xs, &ys);
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (None, None) => return Ordering::Equal,
+        }
+    }
+}
+
+/// 递归收集单个文件夹：图片按相对路径自然排序，并按第一层子目录分组。
+/// 空文件夹（无可识别图片）返回 None。
+fn collect_folder_import(root: &Path) -> Option<FolderImport> {
+    let mut entries: Vec<(PathBuf, PageImage)> = Vec::new();
+    for entry in WalkDir::new(root)
+        .min_depth(1)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if entry.file_type().is_file() && is_image_file(entry.path()) {
+            let rel = entry
+                .path()
+                .strip_prefix(root)
+                .unwrap_or(entry.path())
+                .to_path_buf();
+            entries.push((rel, page_from_path(entry.path())));
+        }
+    }
+    entries.sort_by(|a, b| compare_relative_paths(&a.0, &b.0));
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut pages = Vec::with_capacity(entries.len());
+    let mut loose = Vec::new();
+    let mut groups: Vec<FolderGroup> = Vec::new();
+    let mut group_index: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    for (rel, page) in entries {
+        let mut comps = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_string());
+        let first = comps.next().unwrap_or_default();
+        if comps.next().is_none() {
+            loose.push(page.clone());
+        } else {
+            let idx = match group_index.get(&first) {
+                Some(&idx) => idx,
+                None => {
+                    groups.push(FolderGroup {
+                        name: first.clone(),
+                        pages: Vec::new(),
+                    });
+                    let idx = groups.len() - 1;
+                    group_index.insert(first, idx);
+                    idx
+                }
+            };
+            groups[idx].pages.push(page.clone());
+        }
+        pages.push(page);
+    }
+
+    let name = root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| root.to_string_lossy().to_string());
+    Some(FolderImport {
+        path: root.to_string_lossy().to_string(),
+        name,
+        pages,
+        groups,
+        loose,
+    })
+}
+
+/// 收集所选多个文件夹的图片（按传入顺序，各自按相对路径自然排序）；
+/// 跳过没有图片的文件夹，全部为空时返回错误。不做去重（由调用方按已有页判断）。
+pub fn collect_folder_imports(roots: &[PathBuf]) -> Result<Vec<FolderImport>, String> {
+    if roots.is_empty() {
+        return Err("未选择任何图片或文件夹".to_string());
+    }
+    let mut out = Vec::new();
+    for root in roots {
+        if !root.is_dir() {
+            return Err(format!("不是目录：{}", root.display()));
+        }
+        if let Some(item) = collect_folder_import(root) {
+            out.push(item);
+        }
+    }
+    if out.is_empty() {
+        return Err("所选文件夹里没有可打包的图片".to_string());
+    }
+    Ok(out)
 }
 
 /// 收集选中的图片 / 文件夹为页面列表：文件夹递归读取，仅保留图片并自然排序。
@@ -407,6 +539,77 @@ mod tests {
         assert!(collect_pages(&[base.join("note.txt")]).is_err());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn collect_folder_imports_orders_by_relative_path_and_groups() {
+        let base =
+            std::env::temp_dir().join(format!("komabind-folder-import-{}", std::process::id()));
+        let other = std::env::temp_dir().join(format!(
+            "komabind-folder-import-other-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&other);
+        fs::create_dir_all(base.join("vol2").join("nested")).unwrap();
+        fs::create_dir_all(base.join("vol10")).unwrap();
+        fs::create_dir_all(base.join("empty")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(base.join("cover.jpg"), b"x").unwrap();
+        fs::write(base.join("vol2/page1.png"), b"x").unwrap();
+        fs::write(base.join("vol2/page2.jpg"), b"x").unwrap();
+        fs::write(base.join("vol2/nested/page3.webp"), b"x").unwrap();
+        fs::write(base.join("vol2/note.txt"), b"x").unwrap();
+        fs::write(base.join("vol10/page1.jpg"), b"x").unwrap();
+        fs::write(other.join("extra.jpg"), b"x").unwrap();
+
+        let imports = collect_folder_imports(&[base.clone()]).unwrap();
+        assert_eq!(imports.len(), 1);
+        let item = &imports[0];
+        let names: Vec<_> = item.pages.iter().map(|p| p.filename.clone()).collect();
+        // 相对路径自然排序：cover.jpg 在前，vol2（含嵌套子目录）连续排在 vol10 前
+        assert_eq!(
+            names,
+            vec![
+                "cover.jpg",
+                "page3.webp",
+                "page1.png",
+                "page2.jpg",
+                "page1.jpg"
+            ]
+        );
+        assert_eq!(
+            item.loose
+                .iter()
+                .map(|p| p.filename.clone())
+                .collect::<Vec<_>>(),
+            vec!["cover.jpg"]
+        );
+        // 第一层子目录分组只包含有图片的目录（empty 被忽略）
+        assert_eq!(
+            item.groups
+                .iter()
+                .map(|g| g.name.clone())
+                .collect::<Vec<_>>(),
+            vec!["vol2", "vol10"]
+        );
+        assert_eq!(item.groups[0].pages.len(), 3);
+        assert_eq!(item.groups[1].pages.len(), 1);
+
+        // 多文件夹按传入顺序保留，各自内部有序
+        let imports = collect_folder_imports(&[other.clone(), base.clone()]).unwrap();
+        assert_eq!(imports.len(), 2);
+        assert_eq!(imports[0].path, other.to_string_lossy());
+        assert_eq!(imports[0].pages.len(), 1);
+        assert_eq!(imports[1].path, base.to_string_lossy());
+
+        // 空文件夹 / 非目录返回错误
+        assert!(collect_folder_imports(&[base.join("empty")]).is_err());
+        assert!(collect_folder_imports(&[base.join("cover.jpg")]).is_err());
+        assert!(collect_folder_imports(&[]).is_err());
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&other);
     }
 
     #[test]

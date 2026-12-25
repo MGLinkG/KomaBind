@@ -21,6 +21,10 @@ import {
   TaskNameDialog,
   type CreatePreview,
 } from "@/components/CreateTaskDialog";
+import {
+  AddSourceDialog,
+  FolderAddPreviewDialog,
+} from "@/components/AddImagesDialog";
 import { GearIcon, ImageIcon, ScanIcon } from "@/components/Icons";
 import {
   DEFAULT_SORT,
@@ -31,12 +35,14 @@ import {
 } from "@/components/SortMenu";
 import {
   classifyDropPaths,
+  collectFolderImports,
   collectPages,
   createTask,
   hideToTray,
   packBatch,
   packCbz,
   pickDirectory,
+  pickFolders,
   pickImportPaths,
   pickSavePath,
   quitApp,
@@ -44,7 +50,9 @@ import {
   scanDirectory,
   setTrayMenu,
   sortPages,
+  type FolderImport,
 } from "@/lib/api";
+import { planAppendImages, type AppendChapterGroup } from "@/lib/addImages";
 import {
   addChapter,
   buildChapterTask,
@@ -59,6 +67,8 @@ import {
   removePathsFromChapters,
   renameChapter,
   renamePathInChapters,
+  renumberAutoChapters,
+  reorderChapters,
   type ChapterMoveTarget,
 } from "@/lib/chapters";
 import { useAppearance } from "@/lib/appearance";
@@ -197,6 +207,10 @@ export default function App() {
   >(null);
   // 创建任务流程：来源选择弹窗 → 命名弹窗（含页数预览）
   const [createChooserOpen, setCreateChooserOpen] = useState(false);
+  /** 「添加图片」来源选择弹窗（多选图片 / 从文件夹批量添加） */
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
+  /** 从文件夹添加的待确认结果（null 表示未打开预览） */
+  const [pendingFolderAdd, setPendingFolderAdd] = useState<FolderImport[] | null>(null);
   const [pendingCreate, setPendingCreate] = useState<PendingCreate | null>(null);
   // 拖拽导入：悬停遮罩类型（null 表示当前未在拖拽）
   const [dragKind, setDragKind] = useState<DragKind | null>(null);
@@ -968,53 +982,114 @@ export default function App() {
     [activeTask, pushToast, t],
   );
 
-  /** 向当前任务追加图片（可多选），按路径去重后追加到页序末尾。 */
-  const handleAddImages = useCallback(async () => {
+  /** 向当前任务追加已收集的页面（可按分组新建默认名话），整次操作支持撤销。 */
+  const appendImagesToTask = useCallback(
+    (task: ComicTask, incoming: PageImage[], chapterGroups: AppendChapterGroup[] = []) => {
+      const plan = planAppendImages(task, incoming, chapterGroups);
+      if (!plan) {
+        pushToast("ok", t("所选图片已全部在页序中，已跳过重复"));
+        return;
+      }
+      const beforePages = task.pages;
+      const beforeChapters = task.chapters;
+      const afterPages = plan.pages;
+      const afterChapters = plan.chapters;
+      setTasks((prev) =>
+        prev.map((x) =>
+          x.id === task.id ? { ...x, pages: afterPages, chapters: afterChapters } : x,
+        ),
+      );
+      const base =
+        plan.createdChapters > 0
+          ? t("已添加 {{n}} 页并新建 {{ch}} 话", {
+              n: plan.added,
+              ch: plan.createdChapters,
+            })
+          : plan.skipped > 0
+            ? t("已添加 {{n}} 页（跳过 {{dups}} 页重复图片）", {
+                n: plan.added,
+                dups: plan.skipped,
+              })
+            : t("已添加 {{n}} 页", { n: plan.added });
+      const msg =
+        plan.createdChapters > 0 && plan.skipped > 0
+          ? `${base}${t("（跳过 {{dups}} 页重复图片）", { dups: plan.skipped })}`
+          : base;
+      pushToast("ok", msg, {
+        label: t("撤销"),
+        onClick: () => {
+          setTasks((prev) =>
+            prev.map((x) =>
+              x.id === task.id &&
+              x.pages === afterPages &&
+              x.chapters === afterChapters
+                ? { ...x, pages: beforePages, chapters: beforeChapters }
+                : x,
+            ),
+          );
+        },
+      });
+    },
+    [pushToast, t],
+  );
+
+  /** 打开「添加图片」来源选择弹窗（选择图片 / 从文件夹批量添加）。 */
+  const handleAddImages = useCallback(() => {
     if (!activeTask) return;
+    setAddSourceOpen(true);
+  }, [activeTask]);
+
+  /** 来源「选择图片」：多选图片文件，按文件名自然排序后追加。 */
+  const handlePickAddImages = useCallback(async () => {
+    setAddSourceOpen(false);
+    if (!activeTask) return;
+    const task = activeTask;
     const paths = await pickImportPaths(t("选择要添加的漫画图片（可多选）"));
     if (paths.length === 0) return;
     setBusy(true);
     try {
       const incoming = await collectPages(paths);
-      const taskId = activeTask.id;
-      const existing = new Set(activeTask.pages.map((p) => p.path));
-      const fresh = incoming.filter((p) => {
-        if (existing.has(p.path)) return false;
-        existing.add(p.path);
-        return true;
-      });
-      const skipped = incoming.length - fresh.length;
-      if (fresh.length === 0) {
-        pushToast("ok", t("所选图片已全部在页序中，已跳过重复"));
-      } else {
-        // 追加的图片原始序号接在已有页面之后
-        const nextOrig =
-          activeTask.pages.reduce((m, p) => Math.max(m, p.origIndex ?? -1), -1) + 1;
-        const freshOrdered = fresh.map((p, i) => ({
-          ...p,
-          origIndex: nextOrig + i,
-        }));
-        setTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId ? { ...t, pages: [...t.pages, ...freshOrdered] } : t,
-          ),
-        );
-        pushToast(
-          "ok",
-          skipped > 0
-            ? t("已添加 {{n}} 页（跳过 {{dups}} 页重复图片）", {
-                n: fresh.length,
-                dups: skipped,
-              })
-            : t("已添加 {{n}} 页", { n: fresh.length }),
-        );
-      }
+      appendImagesToTask(task, incoming);
+    } catch (e) {
+      pushToast("err", String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [activeTask, appendImagesToTask, pushToast, t]);
+
+  /** 来源「从文件夹添加」：多选文件夹 → 递归收集并按相对路径排序 → 打开预览确认。 */
+  const handlePickAddFolder = useCallback(async () => {
+    setAddSourceOpen(false);
+    if (!activeTask) return;
+    const dirs = await pickFolders(t("选择要添加的文件夹（可多选）"));
+    if (dirs.length === 0) return;
+    setBusy(true);
+    try {
+      const folders = await collectFolderImports(dirs);
+      setPendingFolderAdd(folders);
     } catch (e) {
       pushToast("err", String(e));
     } finally {
       setBusy(false);
     }
   }, [activeTask, pushToast, t]);
+
+  /** 确认从文件夹添加：按勾选决定是否每个第一层子文件夹各建一话。 */
+  const handleConfirmFolderAdd = useCallback(
+    (createChapters: boolean) => {
+      const folders = pendingFolderAdd;
+      setPendingFolderAdd(null);
+      if (!folders || !activeTask) return;
+      const incoming = folders.flatMap((f) => f.pages);
+      const groups: AppendChapterGroup[] = createChapters
+        ? folders.flatMap((f) =>
+            f.groups.map((g) => ({ paths: g.pages.map((p) => p.path) })),
+          )
+        : [];
+      appendImagesToTask(activeTask, incoming, groups);
+    },
+    [pendingFolderAdd, activeTask, appendImagesToTask],
+  );
 
   /** 按指定字段与方向重排当前任务页序。 */
   const applySort = useCallback(
@@ -1318,15 +1393,27 @@ export default function App() {
 
   /**
    * 创建一话（由选中页组成）：从原话移出选中页、清理被移空的话，可选立即导出。
+   * autoNamed 为 true 表示系统自动命名（拖拽新建/快捷新建），该话在排序后会参与自动重编号；
+   * 通过弹窗输入名称创建的话视为自定义名。
    * 返回新话 id（供分话视图拖拽新建后自动进入话名编辑）；提示条支持撤销恢复创建前的话列表。
    */
   const handleCreateChapter = useCallback(
-    (name: string, paths: string[], exportNow: boolean): string | null => {
+    (
+      name: string,
+      paths: string[],
+      exportNow: boolean,
+      autoNamed = false,
+    ): string | null => {
       if (!activeTask) return null;
       const task = activeTask;
       const beforeChapters = task.chapters;
       const chapterName = name.trim() || defaultChapterName(task.chapters);
-      const chapter: Chapter = { id: newChapterId(), name: chapterName, paths };
+      const chapter: Chapter = {
+        id: newChapterId(),
+        name: chapterName,
+        paths,
+        ...(autoNamed ? { autoName: true } : {}),
+      };
       const nextChapters = addChapter(task.chapters, chapter, task.pages);
       const nextTask: ComicTask = { ...task, chapters: nextChapters };
       // 被移空而自动删除的原话
@@ -1409,6 +1496,41 @@ export default function App() {
               if (t.id !== task.id || t.chapters !== nextTask.chapters) return t;
               return { ...t, chapters: before, pages: beforePages };
             }),
+          );
+        },
+      });
+    },
+    [activeTask, pushToast, t],
+  );
+
+  /**
+   * 话排序（拖拽手柄或右键上移/下移）：调整话在列表中的顺序，并仅对未改名的默认名话
+   * 按出现顺序自动重编号（跳过自定义名话）；排序与改名合并为一次更新，提示条支持撤销。
+   */
+  const handleReorderChapters = useCallback(
+    (activeId: string, overId: string) => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const before = task.chapters;
+      const reordered = reorderChapters(before, activeId, overId);
+      if (!reordered) return;
+      const { chapters: nextChapters, renamedCount } = renumberAutoChapters(reordered);
+      if (renamedCount === 0 && nextChapters === before) return;
+      const nextTask: ComicTask = { ...task, chapters: nextChapters };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
+      const msg =
+        renamedCount > 0
+          ? t("已调整话顺序，并自动重命名 {{n}} 个默认话", { n: renamedCount })
+          : t("已调整话顺序");
+      pushToast("ok", msg, {
+        label: t("撤销"),
+        onClick: () => {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id && t.chapters === nextChapters
+                ? { ...t, chapters: before }
+                : t,
+            ),
           );
         },
       });
@@ -1623,6 +1745,7 @@ export default function App() {
               onOptionsChange={updateOptions}
               onCreateChapter={handleCreateChapter}
               onMoveChapterPages={handleMoveChapterPages}
+              onReorderChapters={handleReorderChapters}
               onCropPages={handleCropPages}
               onRenameChapter={handleRenameChapter}
               onRemoveChapter={handleRemoveChapter}
@@ -1770,6 +1893,22 @@ export default function App() {
         onPickFolder={handlePickCreateFolder}
         onPickImages={handlePickCreateImages}
       />
+
+      <AddSourceDialog
+        open={addSourceOpen}
+        onClose={() => setAddSourceOpen(false)}
+        onPickImages={handlePickAddImages}
+        onPickFolder={handlePickAddFolder}
+      />
+
+      {pendingFolderAdd && (
+        <FolderAddPreviewDialog
+          folders={pendingFolderAdd}
+          busy={busy}
+          onCancel={() => setPendingFolderAdd(null)}
+          onConfirm={handleConfirmFolderAdd}
+        />
+      )}
 
       {exportDialog?.kind === "current" && activeTask && currentExportPlan && (
         <ExportChapterDialog

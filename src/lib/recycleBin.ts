@@ -17,6 +17,8 @@ export interface RecycleTaskMeta {
 export interface RecycleChapterRef {
   id: string;
   name: string;
+  /** 是否为系统默认名（重建原话时保留自动命名标记） */
+  autoName?: boolean;
   /** 删除时该话在任务分话列表中的位置（重建时尽量回到原位置） */
   index: number;
 }
@@ -112,6 +114,7 @@ export function addPageDeletion(
       ? {
           id: task.chapters[chapterIndex].id,
           name: task.chapters[chapterIndex].name,
+          ...(task.chapters[chapterIndex].autoName ? { autoName: true } : {}),
           index: chapterIndex,
         }
       : null;
@@ -438,6 +441,7 @@ function attachPageToChapter(
     id: snap.id,
     name: snap.name,
     paths: [page.path],
+    ...(snap.autoName ? { autoName: true } : {}),
   };
   const at = Math.min(Math.max(0, snap.index), chapters.length);
   return [...chapters.slice(0, at), created, ...chapters.slice(at)];

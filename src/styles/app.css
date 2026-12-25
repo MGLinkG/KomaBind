@@ -2452,6 +2452,83 @@ select {
   line-height: 1.55;
 }
 
+/* ---------- 添加图片：从文件夹批量添加（预览列表 + 子文件夹建话勾选） ---------- */
+.folder-add-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.folder-add-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text);
+}
+.fa-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.fa-meta {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-family: var(--font-num);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.folder-chapters {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.folder-chapters:hover:not(.is-disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.folder-chapters.is-disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.folder-chapters input {
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+.fc-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.fc-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.fc-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
 /* 缩略图双击预览入口 */
 .row-thumb-wrap {
   display: inline-flex;
@@ -3512,6 +3589,12 @@ select {
 .chapter-group.unassigned {
   --ch: var(--muted);
 }
+/* 话排序拖拽：原卡片半透明留位，由其他话顺次让位 */
+.chapter-group.chapter-sorting {
+  opacity: 0.45;
+  border-style: dashed;
+  border-color: var(--primary);
+}
 .chapter-group-head {
   display: flex;
   align-items: center;
@@ -3520,6 +3603,37 @@ select {
   padding: 9px 12px 9px 14px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+.cg-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+.cg-drag-handle svg {
+  fill: currentColor;
+}
+.cg-drag-handle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+.cg-drag-handle:active:not(:disabled) {
+  cursor: grabbing;
+}
+.cg-drag-handle:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
 }
 .cg-dot {
   width: 9px;
@@ -3536,6 +3650,7 @@ select {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 240px;
+  cursor: text;
 }
 .cg-name-input {
   width: 180px;
@@ -4574,14 +4689,59 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 右键菜单顶部范围/话名提示（不可点击） */
+.ctx-menu-heading {
+  padding: 4px 10px 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ctx-menu-arrow {
   margin-left: auto;
   color: var(--muted);
   font-size: 10px;
   line-height: 1;
 }
+/* 菜单项前置图标（如话操作的上移/下移箭头） */
+.ctx-menu-glyph {
+  display: inline-flex;
+  width: 13px;
+  flex-shrink: 0;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
 .ctx-submenu-trigger[aria-expanded="true"] {
   background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+/* 话排序拖拽浮层：显示话名与页数 */
+.chapter-drag-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  padding: 8px 12px;
+  border: 1px solid var(--primary);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  cursor: grabbing;
+}
+.chapter-drag-preview svg {
+  fill: var(--muted);
+  flex-shrink: 0;
+}
+.chapter-drag-preview .cg-name {
+  max-width: 170px;
+}
+.chapter-drag-preview .cg-count {
   color: var(--primary);
 }
 .ctx-menu-sep {

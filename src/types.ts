@@ -25,6 +25,11 @@ export interface Chapter {
   name: string;
   /** 归属本话的页面路径（同一页最多属于一个话，不存在于任务页序中的路径应被清理） */
   paths: string[];
+  /**
+   * 话名是否仍为系统默认名（由系统自动命名且用户未手动改名）。
+   * 仅该标记为 true 的话会在拖拽排序后被自动重新编号；手动改名后清除。
+   */
+  autoName?: boolean;
 }
 
 export interface ComicTask {

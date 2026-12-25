@@ -705,6 +705,11 @@ export const en = {
   "新建话并移入 {{n}} 页": "New chapter with {{n}} pages",
   "页面操作": "Page actions",
   "分话操作": "Chapter actions",
+  "话操作": "Chapter options",
+  "拖动调整话顺序": "Drag to reorder chapters",
+  "拖动调整话顺序：{{name}}": "Drag to reorder chapter: {{name}}",
+  "已调整话顺序": "Chapter order updated",
+  "已调整话顺序，并自动重命名 {{n}} 个默认话": "Chapter order updated and {{n}} default chapter name(s) auto-renamed",
   "没有可添加的话": "No chapter to add to",
   "回收站": "Recycle Bin",
   "回收站（{{n}} 项）": "Recycle Bin ({{n}} items)",
@@ -748,4 +753,27 @@ export const en = {
   "（同 id 任务已存在，已另建为独立任务）": " (a task with the same ID exists; restored as a separate task)",
   "已彻底删除 {{n}} 项（未改动磁盘文件）": "Permanently deleted {{n}} items (disk files untouched)",
   "已清空回收站（{{n}} 项），未改动磁盘文件": "Emptied Recycle Bin ({{n}} items); disk files untouched",
+  "选择要添加的图片来源：": "Choose where to add images from:",
+  "可多选图片文件，按文件名自然排序，追加到当前任务末尾":
+    "Pick one or more image files; they are sorted naturally by filename and appended to the end of the current task",
+  "从文件夹添加": "Add from folder",
+  "递归读取文件夹内全部图片（按文件夹路径排序），批量追加到当前任务末尾":
+    "Recursively read all images in a folder (ordered by folder path) and append them to the end of the current task",
+  "已选 {{n}} 个文件夹": "Folders selected: {{n}}",
+  "{{n}} 个子文件夹": "{{n}} subfolders",
+  "每个子文件夹建一话": "Create one chapter per subfolder",
+  "识别到 {{n}} 个子文件夹，将各新建一话（默认话名）；根目录散图归入未分组。":
+    "{{n}} subfolders detected; each becomes a new chapter (default names). Loose images in the folder root go to Unassigned.",
+  "所选文件夹没有子文件夹，全部图片将归入未分组。":
+    "The selected folders have no subfolders; all images will go to Unassigned.",
+  "新图片追加到当前任务末尾；已在任务中的图片会自动跳过。":
+    "New images are appended to the end of the current task; images already in the task are skipped automatically.",
+  "添加 {{n}} 页": "Add {{n}} pages",
+  "添加 {{n}} 页并新建 {{ch}} 话": "Add {{n}} pages and create {{ch}} chapters",
+  "添加中…": "Adding…",
+  "选择要添加的文件夹（可多选）": "Choose folders to add (multiple allowed)",
+  "所选文件夹里没有可打包的图片":
+    "No packable images found in the selected folders",
+  "已添加 {{n}} 页并新建 {{ch}} 话": "Added {{n}} pages and created {{ch}} chapters",
+  "（跳过 {{dups}} 页重复图片）": " (skipped {{dups}} duplicate pages)",
 };

@@ -37,10 +37,36 @@ describe("分话右键菜单：操作页面集合", () => {
     ).toEqual(["a"]);
   });
 
-  it("选择模式下右键未勾选页：仅操作该页，不动已有勾选", () => {
+  it("选择模式下右键未勾选页：仍操作全部已选页（全场景统一），不只动该页", () => {
     expect(resolveContextPaths("d", true, new Set(["a", "b"]), ORDER)).toEqual([
-      "d",
+      "a",
+      "b",
     ]);
+  });
+
+  it("选择模式下右键空白/话头部（无命中页）：仍操作全部已选页", () => {
+    expect(resolveContextPaths(null, true, new Set(["c", "a"]), ORDER)).toEqual([
+      "a",
+      "c",
+    ]);
+  });
+
+  it("选择集合的页面均已失效时：回退到右键命中的单页，未命中则为空", () => {
+    expect(
+      resolveContextPaths("d", true, new Set(["gone"]), ORDER),
+    ).toEqual(["d"]);
+    expect(
+      resolveContextPaths(null, true, new Set(["gone"]), ORDER),
+    ).toEqual([]);
+  });
+
+  it("选择模式下尚无勾选：命中页回退单页，空白/话头部不产生操作页", () => {
+    expect(resolveContextPaths("b", true, new Set(), ORDER)).toEqual(["b"]);
+    expect(resolveContextPaths(null, true, new Set(), ORDER)).toEqual([]);
+  });
+
+  it("非选择模式右键空白/话头部：不产生操作页", () => {
+    expect(resolveContextPaths(null, false, new Set(["a"]), ORDER)).toEqual([]);
   });
 });
 

@@ -73,6 +73,14 @@ export function chapterNumberFromName(name: string): number | null {
   return null;
 }
 
+/** 按当前界面语言生成第 n 话的默认话名：中文用中文数字，其他语言取对应词典的「第 {{n}} 话」等模板。 */
+export function autoChapterName(n: number): string {
+  const lang = getLanguage();
+  if (lang === "zh") return `第${toChineseNumber(n)}话`;
+  if (lang === "zh-hant") return `第${toChineseNumber(n)}話`;
+  return tr("第 {{n}} 话", { n });
+}
+
 /** 默认话名：取已有话最大序号 + 1；中文为「第一话…」，其他语言取对应词典的「第 {{n}} 话」等模板。 */
 export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
   let max = 0;
@@ -81,10 +89,7 @@ export function defaultChapterName(chapters: Pick<Chapter, "name">[]): string {
     if (n !== null && n > max) max = n;
   }
   const next = Math.max(max, chapters.length) + 1;
-  const lang = getLanguage();
-  if (lang === "zh") return `第${toChineseNumber(next)}话`;
-  if (lang === "zh-hant") return `第${toChineseNumber(next)}話`;
-  return tr("第 {{n}} 话", { n: next });
+  return autoChapterName(next);
 }
 
 /** 生成话的唯一 id。 */
@@ -166,10 +171,59 @@ export function addChapter(
   return [...cleaned, { ...chapter, name: chapter.name.trim(), paths: normalizedPaths }];
 }
 
+/** 手动重命名话：改名后视为自定义名（清除自动命名标记），不再参与排序后的自动编号。 */
 export function renameChapter(chapters: Chapter[], id: string, name: string): Chapter[] {
   const next = name.trim();
   if (!next) return chapters;
-  return chapters.map((c) => (c.id === id ? { ...c, name: next } : c));
+  return chapters.map((c) =>
+    c.id === id ? { ...c, name: next, autoName: false } : c,
+  );
+}
+
+/** 自动重编号结果：renamedCount 为实际改名的话数；无变化时 chapters 返回原数组引用。 */
+export interface ChapterRenumberResult {
+  chapters: Chapter[];
+  renamedCount: number;
+}
+
+/**
+ * 排序后规范默认话名：
+ * - 仅 autoName 为 true 的话（系统生成且未手动改名）参与，按出现顺序从 1 连续编号；
+ * - 自定义名话不占号、不改名，默认话编号越过它继续递增；
+ * - 使用当前界面语言模板生成默认名；无任何变化时返回原数组引用。
+ */
+export function renumberAutoChapters(chapters: Chapter[]): ChapterRenumberResult {
+  let autoIndex = 0;
+  let renamedCount = 0;
+  let changed = false;
+  const next = chapters.map((c) => {
+    if (!c.autoName) return c;
+    autoIndex += 1;
+    const name = autoChapterName(autoIndex);
+    if (name === c.name) return c;
+    changed = true;
+    renamedCount += 1;
+    return { ...c, name };
+  });
+  return changed ? { chapters: next, renamedCount } : { chapters, renamedCount: 0 };
+}
+
+/**
+ * 话排序：把 activeId 的话移动到 overId 的位置（与 dnd-kit arrayMove 语义一致）；
+ * 仅调整话在列表中的顺序，不改动各话页面与整本页序。无变化返回 null。
+ */
+export function reorderChapters(
+  chapters: Chapter[],
+  activeId: string,
+  overId: string,
+): Chapter[] | null {
+  const from = chapters.findIndex((c) => c.id === activeId);
+  const to = chapters.findIndex((c) => c.id === overId);
+  if (from < 0 || to < 0 || from === to) return null;
+  const next = chapters.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
 }
 
 export function removeChapter(chapters: Chapter[], id: string): Chapter[] {

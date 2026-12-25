@@ -582,6 +582,11 @@ export const fr: Dict = {
   "新建话并移入 {{n}} 页": "Nouveau chapitre avec {{n}} pages",
   "页面操作": "Actions de la page",
   "分话操作": "Actions du chapitre",
+  "话操作": "Options du chapitre",
+  "拖动调整话顺序": "Glisser pour réorganiser les chapitres",
+  "拖动调整话顺序：{{name}}": "Glisser pour réorganiser le chapitre : {{name}}",
+  "已调整话顺序": "Ordre des chapitres modifié",
+  "已调整话顺序，并自动重命名 {{n}} 个默认话": "Ordre des chapitres modifié et {{n}} chapitre(s) au nom par défaut renommé(s) automatiquement",
   "没有可添加的话": "Aucun chapitre où ajouter",
   "回收站": "Corbeille",
   "回收站（{{n}} 项）": "Corbeille ({{n}} éléments)",
@@ -625,4 +630,26 @@ export const fr: Dict = {
   "（同 id 任务已存在，已另建为独立任务）": " (une tâche avec le même ID existe ; restaurée comme tâche distincte)",
   "已彻底删除 {{n}} 项（未改动磁盘文件）": "{{n}} éléments supprimés définitivement (fichiers d'origine inchangés)",
   "已清空回收站（{{n}} 项），未改动磁盘文件": "Corbeille vidée ({{n}} éléments), fichiers d'origine inchangés",
+  "选择要添加的图片来源：": "Choisissez la source des images à ajouter :",
+  "可多选图片文件，按文件名自然排序，追加到当前任务末尾":
+    "Sélectionnez un ou plusieurs fichiers image ; ils sont triés naturellement par nom et ajoutés à la fin de la tâche en cours",
+  "从文件夹添加": "Ajouter depuis un dossier",
+  "递归读取文件夹内全部图片（按文件夹路径排序），批量追加到当前任务末尾":
+    "Lire récursivement toutes les images d'un dossier (triées par chemin de dossier) et les ajouter à la fin de la tâche en cours",
+  "已选 {{n}} 个文件夹": "{{n}} dossiers sélectionnés",
+  "{{n}} 个子文件夹": "{{n}} sous-dossiers",
+  "每个子文件夹建一话": "Créer un chapitre par sous-dossier",
+  "识别到 {{n}} 个子文件夹，将各新建一话（默认话名）；根目录散图归入未分组。":
+    "{{n}} sous-dossiers détectés ; chacun devient un nouveau chapitre (noms par défaut). Les images à la racine du dossier vont dans Non classées.",
+  "所选文件夹没有子文件夹，全部图片将归入未分组。":
+    "Les dossiers sélectionnés n'ont pas de sous-dossier ; toutes les images vont dans Non classées.",
+  "新图片追加到当前任务末尾；已在任务中的图片会自动跳过。":
+    "Les nouvelles images sont ajoutées à la fin de la tâche en cours ; celles déjà présentes sont ignorées automatiquement.",
+  "添加 {{n}} 页": "Ajouter {{n}} pages",
+  "添加 {{n}} 页并新建 {{ch}} 话": "Ajouter {{n}} pages et créer {{ch}} chapitres",
+  "添加中…": "Ajout…",
+  "选择要添加的文件夹（可多选）": "Choisir les dossiers à ajouter (plusieurs possibles)",
+  "所选文件夹里没有可打包的图片": "Aucune image exploitable dans les dossiers sélectionnés",
+  "已添加 {{n}} 页并新建 {{ch}} 话": "{{n}} pages ajoutées et {{ch}} chapitres créés",
+  "（跳过 {{dups}} 页重复图片）": " ({{dups}} pages en double ignorées)",
 };

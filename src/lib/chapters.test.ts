@@ -13,6 +13,9 @@ import {
   movePagesBetweenChapters,
   movePagesNearTarget,
   parseChapterNumber,
+  renameChapter,
+  renumberAutoChapters,
+  reorderChapters,
   reorderGroupPages,
   planTaskExport,
   removePathsFromChapters,
@@ -517,5 +520,90 @@ describe("空话（0 页话）的保留与导出边界", () => {
     expect(mixedPlan.unassignedPages).toBe(4);
     expect(hasUsableChapters(mixed.chapters)).toBe(true);
     expect(countUsableChapters(mixed.chapters)).toBe(2);
+  });
+});
+
+describe("话排序与默认名自动重编号", () => {
+  const auto = (id: string, name: string, paths: string[] = []): Chapter => ({
+    id,
+    name,
+    paths,
+    autoName: true,
+  });
+  const custom = (id: string, name: string, paths: string[] = []): Chapter => ({
+    id,
+    name,
+    paths,
+  });
+
+  it("仅 autoName 为 true 的话按出现顺序从 1 编号，自定义话不占号也不改名", () => {
+    // 用户示例：排序后 [第二话, 第一话] → [第一话, 第二话]
+    const swapped = [auto("a", "第二话"), auto("b", "第一话")];
+    const r1 = renumberAutoChapters(swapped);
+    expect(r1.chapters.map((c) => c.name)).toEqual(["第一话", "第二话"]);
+    expect(r1.renamedCount).toBe(2);
+    // 排序后 [第二话, xxx, 第一话] → [第一话, xxx, 第二话]
+    const withCustom = [auto("a", "第二话"), custom("x", "xxx"), auto("b", "第一话")];
+    const r2 = renumberAutoChapters(withCustom);
+    expect(r2.chapters.map((c) => c.name)).toEqual(["第一话", "xxx", "第二话"]);
+    expect(r2.renamedCount).toBe(2);
+    expect(r2.chapters[1]).toBe(withCustom[1]);
+  });
+
+  it("开头有自定义话时默认话仍从第一话开始编号", () => {
+    const list = [custom("x", "序章"), auto("a", "第三话"), auto("b", "第二话")];
+    expect(renumberAutoChapters(list).chapters.map((c) => c.name)).toEqual([
+      "序章",
+      "第一话",
+      "第二话",
+    ]);
+  });
+
+  it("未标记 autoName 的话不参与自动重编号（即使名称形如第X话）", () => {
+    const list = [custom("a", "第二话"), custom("b", "第一话")];
+    const r = renumberAutoChapters(list);
+    expect(r.chapters).toBe(list);
+    expect(r.renamedCount).toBe(0);
+  });
+
+  it("编号已符合顺序时返回原数组引用且不计数", () => {
+    const list = [auto("a", "第一话"), custom("x", "xxx"), auto("b", "第二话")];
+    const r = renumberAutoChapters(list);
+    expect(r.chapters).toBe(list);
+    expect(r.renamedCount).toBe(0);
+  });
+
+  it("自动重命名使用当前界面语言模板", () => {
+    setLanguagePref("en");
+    const list = [auto("a", "Chapter 2"), auto("b", "Chapter 1")];
+    const r = renumberAutoChapters(list);
+    expect(r.chapters.map((c) => c.name)).toEqual(["Chapter 1", "Chapter 2"]);
+  });
+
+  it("手动重命名 clear autoName，之后不再参与自动重编号", () => {
+    const list = [auto("a", "第一话"), auto("b", "第二话")];
+    const renamed = renameChapter(list, "b", "番外");
+    expect(renamed.find((c) => c.id === "b")?.autoName).toBe(false);
+    // 排序后：番外 保持自定义，第一话 参与自动编号
+    const reordered = reorderChapters(renamed, "b", "a")!;
+    const r = renumberAutoChapters(reordered);
+    expect(r.chapters.map((c) => c.name)).toEqual(["番外", "第一话"]);
+    expect(r.renamedCount).toBe(0);
+  });
+
+  it("reorderChapters 按 arrayMove 语义移动且不改动页归属", () => {
+    const list = [
+      { id: "a", name: "第一话", paths: ["p1"], autoName: true },
+      { id: "b", name: "第二话", paths: ["p2"], autoName: true },
+      { id: "c", name: "第三话", paths: ["p3"], autoName: true },
+    ];
+    const moved = reorderChapters(list, "a", "c")!;
+    expect(moved.map((c) => c.id)).toEqual(["b", "c", "a"]);
+    expect(moved.find((c) => c.id === "a")?.paths).toEqual(["p1"]);
+    expect(list.map((c) => c.id)).toEqual(["a", "b", "c"]);
+    expect(reorderChapters(list, "b", "b")).toBeNull();
+    expect(reorderChapters(list, "missing", "a")).toBeNull();
+    const back = reorderChapters(moved, "a", "b")!;
+    expect(back.map((c) => c.id)).toEqual(["a", "b", "c"]);
   });
 });

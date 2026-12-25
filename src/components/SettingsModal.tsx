@@ -207,7 +207,7 @@ export default function SettingsModal({
   } = useLanguage();
   const [page, setPage] = useState<SettingsPage>(initialPage);
   const [langOpen, setLangOpen] = useState(false);
-  const [version, setVersion] = useState("0.1.9");
+  const [version, setVersion] = useState("0.1.10");
   const [confirmRelaunch, setConfirmRelaunch] = useState(false);
   const [cacheState, setCacheState] = useState<CacheState>({ status: "loading" });
   const [clearingCache, setClearingCache] = useState(false);
