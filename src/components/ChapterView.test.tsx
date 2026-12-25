@@ -32,7 +32,11 @@ function makeTask(chapters: Chapter[] = []): ComicTask {
 
 function render(
   task: ComicTask,
-  opts: { selectMode?: boolean; selectedPaths?: Set<string> } = {},
+  opts: {
+    selectMode?: boolean;
+    selectedPaths?: Set<string>;
+    zoom?: number;
+  } = {},
 ): string {
   return renderToStaticMarkup(
     <ChapterView
@@ -40,6 +44,7 @@ function render(
       busy={false}
       selectMode={opts.selectMode ?? false}
       selectedPaths={opts.selectedPaths ?? new Set()}
+      zoom={opts.zoom}
       onSelectionChange={noop}
       onExitSelectMode={noop}
       onMovePages={noop}
@@ -174,6 +179,34 @@ describe("分话视图：右键图片添加到已有话", () => {
     expect(translate("页面操作")).toBe("Page actions");
     expect(translate("分话操作")).toBe("Chapter actions");
     expect(translate("没有可添加的话")).toBe("No chapter to add to");
+    expect(translate("搜索话")).toBe("Search chapters");
+    expect(translate("搜索话…")).toBe("Search chapters…");
+    expect(translate("清除搜索")).toBe("Clear search");
+    expect(translate("没有匹配的话")).toBe("No matching chapters");
+  });
+
+  it("「添加到话」子菜单顶部带搜索框：实时筛选、空结果提示、自动聚焦与键盘选择", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain("filterChapterTargets(menuTargetOptions, submenuQuery");
+    expect(src).toContain('role="searchbox"');
+    expect(src).toContain('aria-label={t("搜索话")}');
+    expect(src).toContain('placeholder={t("搜索话…")}');
+    expect(src).toContain('t("没有匹配的话")');
+    expect(src).toContain('className="ctx-submenu-search"');
+    expect(src).toContain('className="ctx-submenu-list"');
+    // 打开子菜单自动聚焦搜索框，输入即筛选
+    expect(src).toContain("submenuOpen) submenuSearchRef.current?.focus()");
+    expect(src).toContain("handleSubmenuSearchKeyDown");
+    // 输入法组词回车不触发选中；空结果时仍可关闭/清除
+    expect(src).toContain("e.nativeEvent.isComposing");
+    expect(src).toContain('t("清除搜索")');
+    // 子菜单项方向键与筛选后的列表保持一致
+    expect(src).toContain(
+      ".ctx-submenu-list > [role='menuitem']:not(:disabled)",
+    );
+    // 关闭子菜单/菜单与重新打开时清空搜索关键字
+    expect(src).toMatch(/const closeMenu = useCallback\(\(\) => \{[\s\S]*?setSubmenuQuery\(""\)/);
+    expect(src).toMatch(/const closeSubmenu = useCallback\(\(\) => \{[\s\S]*?setSubmenuQuery\(""\)/);
   });
 });
 
@@ -331,5 +364,107 @@ describe("分话视图：序号前缀展示与入口", () => {
     // 话名展示统一使用带前缀展示名
     expect(src).toContain("displayName={chapterDisplayName(chapters, chapter)}");
     expect(src).toContain("name={chapterDisplayName(chapters, draggingChapter)}");
+  });
+});
+
+describe("分话视图：直接选择图片与操作条联动的视图渲染", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  const chapterTask = () =>
+    makeTask([{ id: "ch_1", name: "第一话", paths: ["/comic/001.jpg"] }]);
+
+  it("非选择模式下缩略图也可直接点击选择，带勾选框与操作按钮，title 提示多选方式", () => {
+    const html = render(chapterTask());
+    expect(html).toContain("cg-thumb selectable");
+    expect(html).toContain("cg-check");
+    expect(html).toContain(
+      'title="001.jpg（点击选择，Ctrl/⌘ 多选，Shift 连选；双击查看大图，拖动可移动）"',
+    );
+    // 悬停重命名/删除按钮仍保留
+    expect(html).toContain('aria-label="重命名第 1 页：001.jpg"');
+    expect(html).toContain('aria-label="删除第 1 页：001.jpg"');
+  });
+
+  it("已有选中页时（无需选择模式）标记 selected、显示勾选并隐藏视图头部操作按钮", () => {
+    const html = render(chapterTask(), {
+      selectedPaths: new Set(["/comic/001.jpg"]),
+    });
+    expect(html).toMatch(/class="cg-thumb selectable selected selection-active/);
+    expect(html).toContain(
+      'title="001.jpg（已选中；Ctrl/⌘ 点击取消选择，拖动可移动）"',
+    );
+    expect(html).toContain("✓");
+    // 选中后顶部由操作条接管，分话视图头部按钮隐藏
+    expect(html).not.toContain("添加序号前缀");
+    expect(html).not.toMatch(/<button[^>]*>导出全部话<\/button>/);
+  });
+
+  it("缩放档位通过 CSS 变量注入：网格列宽、字号与操作按钮按倍率等比缩放", () => {
+    const base = render(chapterTask());
+    expect(base).toContain("--cg-col-min:96px");
+    expect(base).toContain("--cg-font:10.5px");
+    expect(base).toContain("--cg-act-size:24px");
+
+    const html = render(chapterTask(), { zoom: 1.5 });
+    expect(html).toContain("--cg-col-min:144px");
+    expect(html).toContain("--cg-font:15.75px");
+    expect(html).toContain("--cg-act-size:36px");
+  });
+
+  it("源码接入：直接选择、Ctrl/⌘ 切换、Shift 连选、空白/Esc 清空、拖动已选页与滚轮缩放", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain(
+      "onSelect(page.path, e.shiftKey, e.ctrlKey || e.metaKey)",
+    );
+    expect(src).toContain("const handleThumbSelect = useCallback(");
+    expect(src).toContain("else if (toggleKey)");
+    expect(src).toContain("next.clear();");
+    expect(src).toContain("shiftKey && anchorRef.current !== null");
+    // 不再要求先进入选择模式即可点击选择
+    expect(src).not.toContain("if (!selectMode) return;");
+    // 空白点击清空
+    expect(src).toContain("const handleBodyClick =");
+    expect(src).toContain("onSelectionChange(new Set());");
+    expect(src).toContain("onClick={handleBodyClick}");
+    // Esc 清空（弹窗 / 查看器 / 右键菜单打开时跳过）
+    expect(src).toContain(
+      'document.querySelector(".modal-overlay, .viewer-overlay, .ctx-menu")',
+    );
+    // 拖动已选页整组移动
+    expect(src).toContain("const fromSelection = selectedPaths.has(path);");
+    // Ctrl/⌘ + 滚轮缩放
+    expect(src).toContain('el.addEventListener("wheel", onWheel, { passive: false })');
+    expect(src).toContain("if (!e.ctrlKey && !e.metaKey) return;");
+    expect(src).toContain("zoomStepRef.current(dir);");
+    expect(src).toContain("--cg-col-min");
+  });
+
+  it("英文界面新增文案已本地化", () => {
+    setLanguagePref("en");
+    expect(
+      translate("单击选择 · Ctrl/⌘ 多选 · Shift 连选 · 拖动已选页移动"),
+    ).toContain("Click to select");
+    expect(
+      translate("{{name}}（点击选择，Ctrl/⌘ 多选，Shift 连选；双击查看大图，拖动可移动）", {
+        name: "001.jpg",
+      }),
+    ).toBe(
+      "001.jpg (click to select, Ctrl/⌘ to multi-select, Shift for range; double-click to view, drag to move)",
+    );
+    expect(
+      translate("{{name}}（已选中；Ctrl/⌘ 点击取消选择，拖动可移动）", {
+        name: "001.jpg",
+      }),
+    ).toBe("001.jpg (selected; Ctrl/⌘ click to deselect, drag to move)");
+    const html = render(chapterTask(), {
+      selectedPaths: new Set(["/comic/001.jpg"]),
+    });
+    const text = html
+      .replaceAll("测试漫画", "")
+      .replaceAll("第一话", "")
+      .replaceAll("001.jpg", "");
+    expect(text).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });

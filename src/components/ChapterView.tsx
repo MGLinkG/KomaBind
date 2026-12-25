@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -46,6 +47,7 @@ import {
 } from "@/lib/chapters";
 import {
   availableMoveTargets,
+  filterChapterTargets,
   hasChapterOwnership,
   resolveContextPaths,
   shouldDismissMenuOnScroll,
@@ -163,6 +165,10 @@ interface ChapterViewProps {
   onMergeChapters: (targetId: string, sourceIds: string[], name: string) => void;
   /** 进入分话选择模式（停留在分话视图） */
   onStartSelect: () => void;
+  /** 分话视图缩放倍率（1 = 100%，相对基准列宽 96px 等比缩放） */
+  zoom?: number;
+  /** Ctrl/⌘ + 滚轮缩放：在当前档位基础上 +1 / -1 */
+  onZoomStep?: (dir: -1 | 1) => void;
 }
 
 interface ChapterThumbProps {
@@ -170,12 +176,15 @@ interface ChapterThumbProps {
   label: string;
   /** 整本页序中的 1 起页码（用于无障碍标签） */
   pageNumber: number;
+  /** 是否允许直接点击选择（忙碌时禁用） */
   selectable: boolean;
   selected: boolean;
+  /** 任意页面处于选中态：显示全部勾选框，提示可多选 */
+  selectionActive: boolean;
   picked: boolean;
   dragDisabled: boolean;
   dropClass: string;
-  onSelect: (path: string, shiftKey: boolean) => void;
+  onSelect: (path: string, shiftKey: boolean, toggleKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
   onRemove: (path: string) => void;
@@ -184,7 +193,8 @@ interface ChapterThumbProps {
 
 /**
  * 分话视图缩略图：使用已预热的 512px 缩略图。
- * 支持组内拖拽排序、双击打开查看器、悬停重命名/删除；选择模式下点击勾选。
+ * 支持组内拖拽排序、双击打开查看器、悬停重命名/删除；
+ * 直接单击选择（Ctrl/⌘ 多选切换、Shift 连选）。
  */
 function ChapterThumb({
   page,
@@ -192,6 +202,7 @@ function ChapterThumb({
   pageNumber,
   selectable,
   selected,
+  selectionActive,
   picked,
   dragDisabled,
   dropClass,
@@ -237,7 +248,7 @@ function ChapterThumb({
   }, [selectable, editing]);
 
   const startRename = () => {
-    if (selectable || dragDisabled) return;
+    if (dragDisabled) return;
     doneRef.current = false;
     setDraft(stem);
     setEditing(true);
@@ -274,15 +285,18 @@ function ChapterThumb({
   const handleClick = (e: ReactMouseEvent<HTMLElement>) => {
     if (!selectable || shouldIgnoreClick()) return;
     const target = e.target as HTMLElement;
-    if (target.closest("button, input")) return;
-    onSelect(page.path, e.shiftKey);
+    if (target.closest("button, input, textarea")) return;
+    onSelect(page.path, e.shiftKey, e.ctrlKey || e.metaKey);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== "Enter" && e.key !== " ") return;
+    if ((e.target as HTMLElement).closest("button, input, textarea")) return;
     if (selectable) {
       e.preventDefault();
-      if (!shouldIgnoreClick()) onSelect(page.path, e.shiftKey);
+      if (!shouldIgnoreClick()) {
+        onSelect(page.path, e.shiftKey, e.ctrlKey || e.metaKey);
+      }
     } else if (e.key === "Enter" && !shouldIgnoreClick()) {
       e.preventDefault();
       onOpen(page.path);
@@ -292,8 +306,8 @@ function ChapterThumb({
   const title = selectable
     ? t(
         selected
-          ? "{{name}}（点击取消选择，拖动可移动归属）"
-          : "{{name}}（点击选择，拖动可移动归属）",
+          ? "{{name}}（已选中；Ctrl/⌘ 点击取消选择，拖动可移动）"
+          : "{{name}}（点击选择，Ctrl/⌘ 多选，Shift 连选；双击查看大图，拖动可移动）",
         { name: page.filename },
       )
     : t("{{name}}（双击查看大图，拖动可排序或移动归属）", { name: page.filename });
@@ -302,6 +316,7 @@ function ChapterThumb({
     "cg-thumb",
     selectable ? "selectable" : "",
     selected ? "selected" : "",
+    selectionActive ? "selection-active" : "",
     picked ? "picked" : "",
     isDragging ? "dragging" : "",
     dropClass,
@@ -324,7 +339,7 @@ function ChapterThumb({
         {...attributes}
         {...listeners}
         onDoubleClick={() => {
-          if (!selectable && !shouldIgnoreClick()) onOpen(page.path);
+          if (!shouldIgnoreClick()) onOpen(page.path);
         }}
       >
         {broken ? (
@@ -343,13 +358,10 @@ function ChapterThumb({
           <span className="cg-placeholder" aria-hidden="true" />
         )}
         <span className="cg-page-no">{label}</span>
-        {selectable && (
-          <span className="card-check cg-check" aria-hidden="true">
-            {selected ? "✓" : ""}
-          </span>
-        )}
-        {!selectable && (
-          <span className="cg-actions">
+        <span className="card-check cg-check" aria-hidden="true">
+          {selected ? "✓" : ""}
+        </span>
+        <span className="cg-actions">
             <button
               type="button"
               className="cg-act"
@@ -386,8 +398,7 @@ function ChapterThumb({
             >
               <TrashIcon size={12} />
             </button>
-          </span>
-        )}
+        </span>
       </div>
       {editing ? (
         <span className="rename-wrap cg-rename-wrap">
@@ -409,7 +420,7 @@ function ChapterThumb({
         <figcaption
           title={page.filename}
           onDoubleClick={(e) => {
-            if (selectable) return;
+            if (dragDisabled) return;
             e.stopPropagation();
             startRename();
           }}
@@ -477,7 +488,7 @@ function ChapterGroup({
   overThumb: { path: string; cls: string } | null;
   /** 已在话分组上悬停确认（松手移入） */
   armed: boolean;
-  onSelect: (path: string, shiftKey: boolean) => void;
+  onSelect: (path: string, shiftKey: boolean, toggleKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
   onRemove: (path: string) => void;
@@ -704,8 +715,9 @@ function ChapterGroup({
                   page={page}
                   label={String(gi + 1).padStart(3, "0")}
                   pageNumber={gi + 1}
-                  selectable={selecting}
+                  selectable={!busy}
                   selected={selectedPaths.has(page.path)}
+                  selectionActive={selecting}
                   picked={dragPaths.has(page.path)}
                   dragDisabled={busy}
                   dropClass={overThumb?.path === page.path ? overThumb.cls : ""}
@@ -752,7 +764,7 @@ function UnassignedGroup({
   overThumb: { path: string; cls: string } | null;
   newChapterArmed: boolean;
   onCreateEmptyChapter: () => void;
-  onSelect: (path: string, shiftKey: boolean) => void;
+  onSelect: (path: string, shiftKey: boolean, toggleKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
   onRemove: (path: string) => void;
@@ -818,8 +830,9 @@ function UnassignedGroup({
                   page={page}
                   label={String(gi + 1).padStart(3, "0")}
                   pageNumber={gi + 1}
-                  selectable={selecting}
+                  selectable={!busy}
                   selected={selectedPaths.has(page.path)}
+                  selectionActive={selecting}
                   picked={dragPaths.has(page.path)}
                   dragDisabled={busy}
                   dropClass={overThumb?.path === page.path ? overThumb.cls : ""}
@@ -889,19 +902,69 @@ function ChapterBodyDrop({
   children,
   onContextMenu,
   onKeyDown,
+  onClick,
+  onZoomStep,
 }: {
   className: string;
   children: ReactNode;
   onContextMenu: (e: ReactMouseEvent<HTMLElement>) => void;
   onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
+  /** 点击列表空白区域（非缩略图/控件）时触发，用于清空选择 */
+  onClick?: (e: ReactMouseEvent<HTMLElement>) => void;
+  /** Ctrl/⌘ + 滚轮缩放分话视图 */
+  onZoomStep?: (dir: -1 | 1) => void;
 }) {
   const { setNodeRef } = useDroppable({ id: CHAPTER_BODY_DROP_ID });
+  const elRef = useRef<HTMLDivElement | null>(null);
+  const zoomStepRef = useRef(onZoomStep);
+  zoomStepRef.current = onZoomStep;
+  const setRefs = useCallback(
+    (node: HTMLDivElement | null) => {
+      setNodeRef(node);
+      elRef.current = node;
+    },
+    [setNodeRef],
+  );
+
+  // Ctrl/⌘ + 滚轮（含触控板双指捏合产生的 ctrl+wheel）缩放；普通滚轮保持滚动。
+  useEffect(() => {
+    const el = elRef.current;
+    if (!el) return;
+    let accum = 0;
+    let lastStep = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (!zoomStepRef.current) return;
+      // 阻止 WebView 把整个界面一起放大 / 浏览器默认缩放
+      e.preventDefault();
+      // deltaMode：0 像素、1 行、2 页，统一折算为像素再累计
+      const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 320 : 1;
+      accum += e.deltaY * unit;
+      const now = performance.now();
+      if (Math.abs(accum) < 24 || now - lastStep < 50) return;
+      const dir: -1 | 1 = accum < 0 ? 1 : -1;
+      accum = 0;
+      lastStep = now;
+      zoomStepRef.current(dir);
+    };
+    const preventGesture = (e: Event) => e.preventDefault();
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", preventGesture);
+    el.addEventListener("gesturechange", preventGesture);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", preventGesture);
+      el.removeEventListener("gesturechange", preventGesture);
+    };
+  }, []);
+
   return (
     <div
-      ref={setNodeRef}
+      ref={setRefs}
       className={`chapter-view-body${className ? ` ${className}` : ""}`}
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
+      onClick={onClick}
     >
       {children}
     </div>
@@ -1010,10 +1073,13 @@ export default function ChapterView({
   onExportAllChapters,
   onMergeChapters,
   onStartSelect,
+  zoom = 1,
+  onZoomStep,
 }: ChapterViewProps) {
   const t = useT();
   const { pages, chapters } = task;
-  const selecting = selectMode && pages.length > 0;
+  // 直接选择：分话视图下点击缩略图即可选中；选择模式或已有选中页时进入选择操作状态
+  const selecting = pages.length > 0 && (selectMode || selectedPaths.size > 0);
 
   const indexMap = useMemo(
     () => new Map(pages.map((p, i) => [p.path, i])),
@@ -1081,14 +1147,17 @@ export default function ChapterView({
   const anchorRef = useRef<number | null>(null);
   useEffect(() => {
     anchorRef.current = null;
-  }, [selectMode, task.id]);
+  }, [task.id]);
   useEffect(() => {
-    if (!selectMode || selectedPaths.size === 0) anchorRef.current = null;
-  }, [selectMode, selectedPaths.size]);
+    if (selectedPaths.size === 0) anchorRef.current = null;
+  }, [selectedPaths.size]);
 
+  /**
+   * 直接点击选择：单击单选（替换为当前页）；Ctrl/⌘ 点击切换多选；
+   * Shift 点击从锚点连选到当前页；锚点随每次点击更新。
+   */
   const handleThumbSelect = useCallback(
-    (path: string, shiftKey: boolean) => {
-      if (!selectMode) return;
+    (path: string, shiftKey: boolean, toggleKey: boolean) => {
       const clickedIndex = displayIndex.get(path);
       if (clickedIndex === undefined) return;
       const next = new Set(selectedPaths);
@@ -1097,15 +1166,47 @@ export default function ChapterView({
         const from = Math.min(anchor, clickedIndex);
         const to = Math.max(anchor, clickedIndex);
         for (let i = from; i <= to; i++) next.add(displayOrder[i]);
-      } else {
+      } else if (toggleKey) {
         if (next.has(path)) next.delete(path);
         else next.add(path);
+        anchorRef.current = clickedIndex;
+      } else {
+        next.clear();
+        next.add(path);
         anchorRef.current = clickedIndex;
       }
       onSelectionChange(next);
     },
-    [selectMode, displayIndex, selectedPaths, displayOrder, onSelectionChange],
+    [displayIndex, selectedPaths, displayOrder, onSelectionChange],
   );
+
+  /** 点击列表空白（非缩略图/控件）清空当前选择 */
+  const handleBodyClick = (e: ReactMouseEvent<HTMLElement>) => {
+    if (selectedPaths.size === 0 || busy) return;
+    const target = e.target as HTMLElement;
+    if (
+      target.closest(
+        "button, input, textarea, [contenteditable='true'], [data-page-path]",
+      )
+    ) {
+      return;
+    }
+    onSelectionChange(new Set());
+  };
+
+  // Esc：清空当前选择并退出选择模式（弹窗 / 查看器 / 右键菜单打开时由它们自行处理）
+  useEffect(() => {
+    if (!selectMode && selectedPaths.size === 0) return;
+    const onKey = (e: WindowKeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector(".modal-overlay, .viewer-overlay, .ctx-menu")) return;
+      e.preventDefault();
+      onSelectionChange(new Set());
+      if (selectMode) onExitSelectMode();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectMode, selectedPaths.size, onSelectionChange, onExitSelectMode]);
 
   // 按路径解析到整本页序的下标后复用 App 的删除/重命名逻辑（支持撤销、话归属同步）
   const handleRemovePath = useCallback(
@@ -1267,7 +1368,7 @@ export default function ChapterView({
       return;
     }
     const path = activeId;
-    const fromSelection = selectMode && selectedPaths.has(path);
+    const fromSelection = selectedPaths.has(path);
     const paths = fromSelection
       ? displayOrder.filter((p) => selectedPaths.has(p))
       : [path];
@@ -1397,7 +1498,6 @@ export default function ChapterView({
       (p) => (ownerByPath.get(p) ?? null) === overOwner,
     );
     if (sameGroup) {
-      if (selectMode) return;
       const memberPaths = overOwner
         ? chapters.find((c) => c.id === overOwner)?.paths ?? []
         : unassigned.map((p) => p.path);
@@ -1435,6 +1535,7 @@ export default function ChapterView({
   // ---------- 右键菜单：图片支持添加到话 / 移出话 / 新建话并移入；空白与头部保留新建空话 ----------
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [submenuOpen, setSubmenuOpen] = useState(false);
+  const [submenuQuery, setSubmenuQuery] = useState("");
   const [submenuSide, setSubmenuSide] = useState<"right" | "left">("right");
   const [submenuShift, setSubmenuShift] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -1442,7 +1543,7 @@ export default function ChapterView({
   const submenuRef = useRef<HTMLDivElement>(null);
   const submenuTriggerRef = useRef<HTMLButtonElement>(null);
   const firstSubmenuItemRef = useRef<HTMLButtonElement>(null);
-  const focusSubmenuOnOpenRef = useRef(false);
+  const submenuSearchRef = useRef<HTMLInputElement>(null);
 
   // 操作集合：选择模式且有勾选时，任意位置（已选页/未选页/话头部/空白）均操作全部已选页；
   // 否则只操作右键命中的单页；未命中图片时为空白集合。
@@ -1466,6 +1567,14 @@ export default function ChapterView({
       })),
     [chapters, menuPaths, pages, ownerByPath],
   );
+  // 子菜单搜索：按显示话名筛选目标话，保持原话顺序
+  const menuFilteredOptions = useMemo(
+    () =>
+      filterChapterTargets(menuTargetOptions, submenuQuery, ({ chapter }) =>
+        chapterDisplayName(chapters, chapter),
+      ),
+    [menuTargetOptions, submenuQuery, chapters],
+  );
   const menuCanRemove = useMemo(
     () => hasChapterOwnership(menuPaths, ownerByPath),
     [menuPaths, ownerByPath],
@@ -1486,11 +1595,13 @@ export default function ChapterView({
   const closeMenu = useCallback(() => {
     setMenu(null);
     setSubmenuOpen(false);
+    setSubmenuQuery("");
     setSubmenuShift(0);
   }, []);
 
   const closeSubmenu = useCallback(() => {
     setSubmenuOpen(false);
+    setSubmenuQuery("");
     setSubmenuShift(0);
   }, []);
 
@@ -1508,6 +1619,7 @@ export default function ChapterView({
           ? CONTEXT_MENU_HEIGHT_CHAPTER
           : CONTEXT_MENU_HEIGHT_BLANK;
       setSubmenuOpen(false);
+      setSubmenuQuery("");
       setSubmenuSide("right");
       setSubmenuShift(0);
       setMenu({
@@ -1574,13 +1686,14 @@ export default function ChapterView({
       ?.focus();
   }, [menu]);
 
-  // 子菜单展开后按需聚焦第一项，并测量视口边缘：右侧/底部不足时翻到左侧或向上平移
+  // 子菜单展开后自动聚焦搜索框，打开即可直接输入筛选
+  useEffect(() => {
+    if (submenuOpen) submenuSearchRef.current?.focus();
+  }, [submenuOpen]);
+
+  // 子菜单展开后测量视口边缘：右侧/底部不足时翻到左侧或向上平移
   useEffect(() => {
     if (!submenuOpen) return;
-    if (focusSubmenuOnOpenRef.current) {
-      focusSubmenuOnOpenRef.current = false;
-      firstSubmenuItemRef.current?.focus();
-    }
     const host = submenuHostRef.current;
     const sub = submenuRef.current;
     if (!host || !sub || typeof window === "undefined") return;
@@ -1596,7 +1709,7 @@ export default function ChapterView({
     const maxTop = vh - CONTEXT_MENU_MARGIN - sub.offsetHeight;
     const actualTop = Math.max(CONTEXT_MENU_MARGIN, Math.min(desiredTop, maxTop));
     setSubmenuShift(desiredTop - actualTop);
-  }, [submenuOpen, submenuSide]);
+  }, [submenuOpen, submenuSide, menuFilteredOptions.length]);
 
   // 菜单关闭：点击外部、Esc（先收子菜单）、Tab、滚动、缩放、失焦；任务/选择模式/忙碌/页面被删时收起
   useEffect(() => {
@@ -1686,8 +1799,29 @@ export default function ChapterView({
 
   const openSubmenu = () => {
     if (menuTargetOptions.length === 0) return;
+    setSubmenuQuery("");
     setSubmenuShift(0);
     setSubmenuOpen(true);
+  };
+
+  /** 搜索框方向键：↓/↑ 进入筛选结果列表（首项/末项） */
+  const handleSubmenuSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const items = Array.from(
+        submenuRef.current?.querySelectorAll<HTMLButtonElement>(
+          ".ctx-submenu-list > [role='menuitem']:not(:disabled)",
+        ) ?? [],
+      );
+      if (items.length === 0) return;
+      (e.key === "ArrowDown" ? items[0] : items[items.length - 1]).focus();
+    } else if (e.key === "Enter") {
+      // 输入法组词中的回车不触发选择
+      if (e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      const first = menuFilteredOptions[0];
+      if (first) applyMoveToChapter(first.chapter.id);
+    }
   };
 
   const moveMenuFocus = (current: HTMLElement, dir: 1 | -1) => {
@@ -1695,7 +1829,7 @@ export default function ChapterView({
     if (!menuEl) return;
     const items = Array.from(
       menuEl.querySelectorAll<HTMLButtonElement>(
-        ':scope > [role="menuitem"], :scope > .ctx-submenu-host > [role="menuitem"]',
+        ':scope > [role="menuitem"], :scope > .ctx-submenu-host > [role="menuitem"], :scope > .ctx-submenu-list > [role="menuitem"]',
       ),
     ).filter((el) => !el.disabled);
     if (items.length === 0) return;
@@ -1717,7 +1851,7 @@ export default function ChapterView({
       if (submenuOpen) {
         firstSubmenuItemRef.current?.focus();
       } else {
-        focusSubmenuOnOpenRef.current = true;
+        setSubmenuQuery("");
         setSubmenuSide("right");
         setSubmenuShift(0);
         setSubmenuOpen(true);
@@ -1789,17 +1923,23 @@ export default function ChapterView({
       (p) => (ownerByPath.get(p) ?? null) === overOwner,
     );
     const cls = sameGroup
-      ? selectMode
-        ? ""
-        : "sort-over"
+      ? "sort-over"
       : dropSide === "before"
         ? "drop-before"
         : "drop-after";
     return cls ? { path: overId, cls } : null;
-  }, [dragState, overId, pagePathSet, ownerByPath, selectMode, dropSide]);
+  }, [dragState, overId, pagePathSet, ownerByPath, dropSide]);
+
+  // 缩放：按档位等比缩放网格最小列宽、字号与操作按钮尺寸（CSS 自定义属性注入）
+  const zoomScale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const zoomStyle: CSSProperties & Record<`--${string}`, string> = {
+    "--cg-col-min": `${96 * zoomScale}px`,
+    "--cg-font": `${10.5 * zoomScale}px`,
+    "--cg-act-size": `${24 * zoomScale}px`,
+  };
 
   return (
-    <div className="chapter-view">
+    <div className="chapter-view" style={zoomStyle}>
       <div className="chapter-view-head">
         <div className="cv-summary">
           <span className="cv-title">{t("分话打包")}</span>
@@ -1870,6 +2010,8 @@ export default function ChapterView({
           }
           onContextMenu={handleContextMenu}
           onKeyDown={handleMenuKey}
+          onClick={handleBodyClick}
+          onZoomStep={onZoomStep}
         >
           {!selecting && chapters.length === 0 && (
             <EmptyStateCard
@@ -2013,32 +2155,93 @@ export default function ChapterView({
                         aria-label={t("添加到话")}
                         style={{ top: -5 - submenuShift }}
                       >
-                        {menuTargetOptions.map(({ chapter, count }, idx) => (
-                          <button
-                            key={chapter.id}
-                            ref={idx === 0 ? firstSubmenuItemRef : undefined}
-                            type="button"
-                            role="menuitem"
-                            className="ctx-menu-item"
-                            title={chapterDisplayName(chapters, chapter)}
-                            onClick={() => applyMoveToChapter(chapter.id)}
-                            onKeyDown={handleMenuItemKeyDown}
+                        <div className="ctx-submenu-search">
+                          <span
+                            className="ctx-submenu-search-icon"
+                            aria-hidden="true"
                           >
-                            <span
-                              className={`cg-dot ch-${chapterColorIndex(
-                                chapters,
-                                chapter.id,
-                              )}`}
-                              aria-hidden="true"
-                            />
-                            <span className="ctx-submenu-name">
-                              {chapterDisplayName(chapters, chapter)}
-                            </span>
-                            <span className="ctx-submenu-count">
-                              {t("{{n}} 页", { n: count })}
-                            </span>
-                          </button>
-                        ))}
+                            <svg
+                              width="12"
+                              height="12"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <circle cx="11" cy="11" r="7" />
+                              <path d="m20 20-3.2-3.2" />
+                            </svg>
+                          </span>
+                          <input
+                            ref={submenuSearchRef}
+                            type="text"
+                            className="ctx-submenu-input"
+                            role="searchbox"
+                            aria-label={t("搜索话")}
+                            placeholder={t("搜索话…")}
+                            value={submenuQuery}
+                            onChange={(e) => setSubmenuQuery(e.target.value)}
+                            onKeyDown={handleSubmenuSearchKeyDown}
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                          {submenuQuery !== "" && (
+                            <button
+                              type="button"
+                              className="ctx-submenu-clear"
+                              aria-label={t("清除搜索")}
+                              title={t("清除搜索")}
+                              onPointerDown={(e) => e.preventDefault()}
+                              onClick={() => {
+                                setSubmenuQuery("");
+                                submenuSearchRef.current?.focus();
+                              }}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                        <div className="ctx-submenu-list">
+                          {menuFilteredOptions.length === 0 ? (
+                            <div
+                              className="ctx-submenu-empty"
+                              role="status"
+                            >
+                              {t("没有匹配的话")}
+                            </div>
+                          ) : (
+                            menuFilteredOptions.map(({ chapter, count }, idx) => (
+                              <button
+                                key={chapter.id}
+                                ref={
+                                  idx === 0 ? firstSubmenuItemRef : undefined
+                                }
+                                type="button"
+                                role="menuitem"
+                                className="ctx-menu-item"
+                                title={chapterDisplayName(chapters, chapter)}
+                                onClick={() => applyMoveToChapter(chapter.id)}
+                                onKeyDown={handleMenuItemKeyDown}
+                              >
+                                <span
+                                  className={`cg-dot ch-${chapterColorIndex(
+                                    chapters,
+                                    chapter.id,
+                                  )}`}
+                                  aria-hidden="true"
+                                />
+                                <span className="ctx-submenu-name">
+                                  {chapterDisplayName(chapters, chapter)}
+                                </span>
+                                <span className="ctx-submenu-count">
+                                  {t("{{n}} 页", { n: count })}
+                                </span>
+                              </button>
+                            ))
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

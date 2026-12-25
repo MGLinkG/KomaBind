@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   availableMoveTargets,
+  filterChapterTargets,
   hasChapterOwnership,
   resolveContextPaths,
   shouldDismissMenuOnScroll,
@@ -128,5 +129,39 @@ describe("右键菜单滚动收起判定", () => {
     expect(shouldDismissMenuOnScroll(null)).toBe(true);
     expect(shouldDismissMenuOnScroll(undefined)).toBe(true);
     expect(shouldDismissMenuOnScroll({})).toBe(true);
+  });
+});
+
+describe("「添加到话」搜索筛选", () => {
+  const targets = [
+    { name: "1、第一话" },
+    { name: "2、第二话" },
+    { name: "3、日常小剧场" },
+    { name: "4、Diary" },
+  ];
+  const pick = (query: string) =>
+    filterChapterTargets(targets, query, (t) => t.name).map((t) => t.name);
+
+  it("空或纯空白关键字返回全部目标并保持原顺序", () => {
+    expect(pick("")).toEqual(targets.map((t) => t.name));
+    expect(pick("   ")).toEqual(targets.map((t) => t.name));
+    expect(pick("")).not.toBe(targets);
+  });
+
+  it("按显示话名做子串匹配（中文、序号前缀均可命中）", () => {
+    expect(pick("第二")).toEqual(["2、第二话"]);
+    expect(pick("日常")).toEqual(["3、日常小剧场"]);
+    expect(pick("1、")).toEqual(["1、第一话"]);
+  });
+
+  it("忽略首尾空格与拉丁字母大小写", () => {
+    expect(pick("  diary  ")).toEqual(["4、Diary"]);
+    expect(pick("DIARY")).toEqual(["4、Diary"]);
+    expect(pick("  第一  ")).toEqual(["1、第一话"]);
+  });
+
+  it("没有匹配时返回空数组", () => {
+    expect(pick("不存在的关键字")).toEqual([]);
+    expect(pick("5、")).toEqual([]);
   });
 });

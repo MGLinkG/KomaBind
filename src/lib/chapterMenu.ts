@@ -35,6 +35,22 @@ export function availableMoveTargets(
   );
 }
 
+/**
+ * 「添加到话」搜索筛选：按显示话名（含序号前缀）做忽略大小写、忽略首尾空格的
+ * 子串匹配，保持原话顺序；关键字为空（或仅空白）时返回全部目标。
+ */
+export function filterChapterTargets<T>(
+  targets: readonly T[],
+  query: string,
+  displayName: (target: T) => string,
+): T[] {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return [...targets];
+  return targets.filter((target) =>
+    displayName(target).toLowerCase().includes(keyword),
+  );
+}
+
 /** 操作集合中是否存在属于某个话的页面（决定「移出话」是否可用）。 */
 export function hasChapterOwnership(
   paths: readonly string[],

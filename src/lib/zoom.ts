@@ -1,6 +1,6 @@
 // ===== 图片整理区缩放档位：列表与网格各自独立 =====
 
-export type ZoomView = "list" | "grid";
+export type ZoomView = "list" | "grid" | "chapters";
 
 /**
  * 网格缩放档位（相对基准列宽 150px、缩略图高 132px 等比缩放）：
@@ -14,8 +14,16 @@ export const GRID_ZOOM_LEVELS = [0.6, 0.8, 1, 1.25, 1.5, 2] as const;
  */
 export const LIST_ZOOM_LEVELS = [0.8, 1, 1.25, 1.5] as const;
 
+/**
+ * 分话视图缩放档位（沿用网格 6 档，相对基准列宽 96px 等比缩放）：
+ * 60% → 最小约 60px 列宽；200% → 192px 列宽。
+ */
+export const CHAPTER_ZOOM_LEVELS = [0.6, 0.8, 1, 1.25, 1.5, 2] as const;
+
 export function zoomLevels(view: ZoomView): readonly number[] {
-  return view === "grid" ? GRID_ZOOM_LEVELS : LIST_ZOOM_LEVELS;
+  if (view === "grid") return GRID_ZOOM_LEVELS;
+  if (view === "chapters") return CHAPTER_ZOOM_LEVELS;
+  return LIST_ZOOM_LEVELS;
 }
 
 /** 1×（100%）在档位表中的下标 */

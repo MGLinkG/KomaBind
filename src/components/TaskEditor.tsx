@@ -3,6 +3,7 @@ import { Trans } from "react-i18next";
 import PageList, { type ChapterBadge, type PageViewMode } from "./PageList";
 import { useT } from "@/i18n";
 import ChapterView from "./ChapterView";
+import MoveToChapterDialog from "./MoveToChapterDialog";
 import SettingsDrawer from "./SettingsDrawer";
 import SortMenu, { type SortKey, type SortState } from "./SortMenu";
 import { PlusIcon } from "./Icons";
@@ -15,16 +16,19 @@ import {
   chapterNumberPrefix,
   defaultChapterName,
   hasChapterNumbering,
+  pagesOfChapter,
   selectionChapterImpact,
   type ChapterMoveTarget,
   type ChapterSelectionImpact,
 } from "@/lib/chapters";
+import { availableMoveTargets } from "@/lib/chapterMenu";
 import {
   clampZoomIndex,
   defaultZoomIndex,
   sanitizeZoomIndex,
   zoomLevels,
   zoomPercentLabel,
+  type ZoomView,
 } from "@/lib/zoom";
 import type { CropScope } from "@/lib/crop";
 import type { ChapterViewerScope } from "@/lib/chapterViewerScope";
@@ -302,11 +306,12 @@ export default function TaskEditor({
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [chapterDialogOpen, setChapterDialogOpen] = useState(false);
+  const [moveDialogOpen, setMoveDialogOpen] = useState(false);
   // 拖拽新建话后需要自动进入话名编辑的话 id
   const [pendingRenameId, setPendingRenameId] = useState<string | null>(null);
   const clearPendingRename = useCallback(() => setPendingRenameId(null), []);
 
-  // 缩放档位：列表与网格各自记忆，默认 100%
+  // 缩放档位：列表、网格与分话视图各自记忆，默认 100%
   const [rawGridZoom, setGridZoom] = usePersistentState<number>(
     "komabind.zoom.grid",
     defaultZoomIndex("grid"),
@@ -315,17 +320,29 @@ export default function TaskEditor({
     "komabind.zoom.list",
     defaultZoomIndex("list"),
   );
-  const zoomView: PageViewMode = viewMode === "grid" ? "grid" : "list";
+  const [rawChapterZoom, setChapterZoom] = usePersistentState<number>(
+    "komabind.zoom.chapters",
+    defaultZoomIndex("chapters"),
+  );
+  const zoomView: ZoomView =
+    viewMode === "chapters" ? "chapters" : viewMode === "grid" ? "grid" : "list";
   const gridZoomIdx = sanitizeZoomIndex("grid", rawGridZoom);
   const listZoomIdx = sanitizeZoomIndex("list", rawListZoom);
-  const zoomIdx = zoomView === "grid" ? gridZoomIdx : listZoomIdx;
+  const chapterZoomIdx = sanitizeZoomIndex("chapters", rawChapterZoom);
+  const zoomIdx =
+    zoomView === "chapters"
+      ? chapterZoomIdx
+      : zoomView === "grid"
+        ? gridZoomIdx
+        : listZoomIdx;
   const levels = zoomLevels(zoomView);
   const zoom = levels[zoomIdx];
   const zoomPct = zoomPercentLabel(zoom);
 
   const setZoomIndex = (idx: number) => {
     const next = clampZoomIndex(zoomView, idx);
-    if (zoomView === "grid") setGridZoom(next);
+    if (zoomView === "chapters") setChapterZoom(next);
+    else if (zoomView === "grid") setGridZoom(next);
     else setListZoom(next);
   };
   const zoomStep = (dir: -1 | 1) => setZoomIndex(zoomIdx + dir);
@@ -336,8 +353,14 @@ export default function TaskEditor({
     setSelectMode(false);
     setSelected(new Set());
     setChapterDialogOpen(false);
+    setMoveDialogOpen(false);
     setPendingRenameId(null);
   }, [task.id, viewMode]);
+
+  // 选择被清空（清空/移动/删除等）后关闭移动到话弹窗
+  useEffect(() => {
+    if (selected.size === 0) setMoveDialogOpen(false);
+  }, [selected.size]);
 
   // 页序变化（删除/重命名等）后清理已不存在的选中路径
   useEffect(() => {
@@ -382,6 +405,30 @@ export default function TaskEditor({
   const selectionImpacts = useMemo(
     () => selectionChapterImpact(task.chapters, selected),
     [task.chapters, selected],
+  );
+
+  // 已选页面路径（按整本页序）：用于移动到话目标与批量操作
+  const selectedPaths = useMemo(
+    () => task.pages.filter((p) => selected.has(p.path)).map((p) => p.path),
+    [task.pages, selected],
+  );
+  const ownerByPath = useMemo(() => {
+    const owners = new Map<string, string>();
+    for (const chapter of task.chapters) {
+      for (const path of chapter.paths) owners.set(path, chapter.id);
+    }
+    return owners;
+  }, [task.chapters]);
+  /** 移动到话的可选目标：包含空话，排除已包含全部所选页的话 */
+  const moveTargets = useMemo(
+    () =>
+      availableMoveTargets(task.chapters, selectedPaths, ownerByPath).map(
+        (chapter) => ({
+          chapter,
+          count: pagesOfChapter(task.pages, chapter).length,
+        }),
+      ),
+    [task.chapters, selectedPaths, ownerByPath, task.pages],
   );
 
   const enterSelect = () => {
@@ -431,9 +478,17 @@ export default function TaskEditor({
   const selectAll = () => setSelected(new Set(task.pages.map((p) => p.path)));
   const clearSelection = () => setSelected(new Set());
 
-  // 选择模式下按 Esc 退出（弹窗 / 抽屉打开时由它们自行处理）
+  // 选择模式下按 Esc 退出（弹窗 / 抽屉打开时由它们自行处理；分话视图由 ChapterView 统一处理）
   useEffect(() => {
-    if (!selectMode || chapterDialogOpen || drawerOpen) return;
+    if (
+      viewMode === "chapters" ||
+      !selectMode ||
+      chapterDialogOpen ||
+      moveDialogOpen ||
+      drawerOpen
+    ) {
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -443,7 +498,7 @@ export default function TaskEditor({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectMode, chapterDialogOpen, drawerOpen]);
+  }, [viewMode, selectMode, chapterDialogOpen, moveDialogOpen, drawerOpen]);
 
   const handleCreateChapter = (name: string, exportNow: boolean) => {
     const paths = task.pages.filter((p) => selected.has(p.path)).map((p) => p.path);
@@ -473,6 +528,14 @@ export default function TaskEditor({
     [onCreateChapter],
   );
 
+  /** 操作条「移动到话…」确认：把已选页面移入目标话并清空选择（上层支持撤销） */
+  const handleMoveSelectedToChapter = (chapterId: string) => {
+    setMoveDialogOpen(false);
+    if (selectedPaths.length === 0) return;
+    onMoveChapterPages(selectedPaths, { type: "chapter", id: chapterId });
+    setSelected(new Set());
+  };
+
   /** 未分组快捷入口：新建 0 页空话并自动进入话名编辑。 */
   const handleCreateEmptyChapter = useCallback(() => {
     void onCreateChapter(defaultChapterName(task.chapters), [], false, true).then((id) => {
@@ -481,7 +544,9 @@ export default function TaskEditor({
   }, [onCreateChapter, task.chapters]);
 
   const hasPages = task.pages.length > 0;
-  const selecting = selectMode && hasPages;
+  // 列表/网格沿用选择模式；分话视图直接点击选择，已有选中页即显示操作条
+  const selecting =
+    hasPages && (selectMode || (viewMode === "chapters" && selected.size > 0));
 
   return (
     <div className="stage">
@@ -495,7 +560,7 @@ export default function TaskEditor({
           <span className="sb-badge">{t("分话选择")}</span>
           <span className="sb-hint">
             {viewMode === "chapters"
-              ? t("点击勾选 · Shift 连选 · 拖动已选页整组移动")
+              ? t("单击选择 · Ctrl/⌘ 多选 · Shift 连选 · 拖动已选页移动")
               : t("点击勾选 · Shift 连选")}
           </span>
           <span className="sb-count">
@@ -522,28 +587,72 @@ export default function TaskEditor({
           >
             {t("清除")}
           </button>
-          <button
-            type="button"
-            className="btn btn-tonal btn-sm"
-            onClick={() => setChapterDialogOpen(true)}
-            disabled={busy || selected.size === 0}
-            title={t("把已选页面打包为 1 话")}
-          >
-            {t("打包为 1 话")}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={finishSelect}
-            disabled={busy}
-            title={
-              selected.size > 0
-                ? t("保存已选的 {{n}} 页为 1 话", { n: selected.size })
-                : t("退出分话选择（Esc）")
-            }
-          >
-            {t("完成")}
-          </button>
+          {viewMode === "chapters" ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                onClick={() => setMoveDialogOpen(true)}
+                disabled={busy || selected.size === 0 || moveTargets.length === 0}
+                title={
+                  selected.size === 0
+                    ? t("请先选择页面")
+                    : moveTargets.length === 0
+                      ? t("没有可移动的话")
+                      : t("把已选页面移入其他话")
+                }
+              >
+                {t("移动到话…")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => setChapterDialogOpen(true)}
+                disabled={busy || selected.size === 0}
+                title={
+                  selected.size > 0
+                    ? t("把已选页面打包为 1 话")
+                    : t("请先选择页面")
+                }
+              >
+                {t("新建话…")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={exitSelectMode}
+                disabled={busy}
+                title={t("退出分话选择（Esc）")}
+              >
+                {t("完成")}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                onClick={() => setChapterDialogOpen(true)}
+                disabled={busy || selected.size === 0}
+                title={t("把已选页面打包为 1 话")}
+              >
+                {t("打包为 1 话")}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={finishSelect}
+                disabled={busy}
+                title={
+                  selected.size > 0
+                    ? t("保存已选的 {{n}} 页为 1 话", { n: selected.size })
+                    : t("退出分话选择（Esc）")
+                }
+              >
+                {t("完成")}
+              </button>
+            </>
+          )}
         </div>
       ) : (
         /* 悬浮工具条：当前书名、页数、视图切换、排序、缩放、选择、添加图片 */
@@ -592,7 +701,7 @@ export default function TaskEditor({
             onSelect={onSortSelect}
             onToggleDir={onSortToggleDir}
           />
-          {hasPages && viewMode !== "chapters" && (
+          {hasPages && (
             <div className="zoom-ctl" role="group" aria-label={t("图片缩放")}>
               <button
                 type="button"
@@ -716,6 +825,8 @@ export default function TaskEditor({
           onExportAllChapters={onExportAllChapters}
           onMergeChapters={onMergeChapters}
           onStartSelect={startSelect}
+          zoom={zoom}
+          onZoomStep={zoomStep}
         />
       ) : (
         <PageList
@@ -775,6 +886,16 @@ export default function TaskEditor({
           onViewModeChange("chapters");
         }}
       />
+
+      {moveDialogOpen && selected.size > 0 && (
+        <MoveToChapterDialog
+          chapters={task.chapters}
+          targets={moveTargets}
+          selectedCount={selected.size}
+          onCancel={() => setMoveDialogOpen(false)}
+          onConfirm={handleMoveSelectedToChapter}
+        />
+      )}
 
       {chapterDialogOpen && (
         <ChapterNameDialog
