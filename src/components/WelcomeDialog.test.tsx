@@ -40,7 +40,7 @@ describe("启动欢迎弹窗", () => {
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-labelledby="welcome-title"');
     expect(html).toContain('class="welcome-avatar"');
-    expect(html).toContain("KomaBind · v0.1.13");
+    expect(html).toContain("KomaBind · v0.1.14");
     expect(html).toContain("欢迎使用 KomaBind");
     expect(html).toContain("开源社区驱动的免费工具");
     expect(html).toContain("请勿将其收费出售");
@@ -62,7 +62,7 @@ describe("启动欢迎弹窗", () => {
     setLanguagePref("en");
     const html = render();
     expect(html).toContain("Welcome to KomaBind");
-    expect(html).toContain("KomaBind · v0.1.13");
+    expect(html).toContain("KomaBind · v0.1.14");
     expect(html).toContain("open-source community");
     expect(html).toContain("please do not sell it");
     expect(html).toContain("Feedback & discussion");
