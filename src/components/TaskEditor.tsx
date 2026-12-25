@@ -372,6 +372,12 @@ export default function TaskEditor({
     enterSelect();
   };
 
+  /** 退出分话选择模式并清空勾选（右键「新建话并移入」后让新话可自动进入改名） */
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+
   /**
    * 查看器应用裁剪：按所选范围解析目标页面（仅当前页 / 本话 / 已选页 / 全部），
    * 交给上层写入每个页面的 crop（不改磁盘文件、不触碰话归属）。
@@ -659,6 +665,7 @@ export default function TaskEditor({
           selectMode={selectMode}
           selectedPaths={selected}
           onSelectionChange={setSelected}
+          onExitSelectMode={exitSelectMode}
           onMovePages={onMoveChapterPages}
           onReorderPages={onPagesChange}
           onRemovePage={onRemovePage}

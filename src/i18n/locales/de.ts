@@ -576,4 +576,11 @@ export const de: Dict = {
   "稍后": "Später",
   "后台下载": "Im Hintergrund herunterladen",
   "查看更新详情": "Update-Details anzeigen",
+  "添加到话": "Zum Kapitel hinzufügen",
+  "移出话（变为未分组）": "Aus dem Kapitel entfernen",
+  "新建话并移入": "Neues Kapitel mit dieser Seite",
+  "新建话并移入 {{n}} 页": "Neues Kapitel mit {{n}} Seiten",
+  "页面操作": "Seitenaktionen",
+  "分话操作": "Kapitelaktionen",
+  "没有可添加的话": "Kein Kapitel zum Hinzufügen",
 };

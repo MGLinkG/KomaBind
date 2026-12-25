@@ -699,4 +699,11 @@ export const en = {
   "稍后": "Later",
   "后台下载": "Download in background",
   "查看更新详情": "View update details",
+  "添加到话": "Add to chapter",
+  "移出话（变为未分组）": "Remove from chapter",
+  "新建话并移入": "New chapter with this page",
+  "新建话并移入 {{n}} 页": "New chapter with {{n}} pages",
+  "页面操作": "Page actions",
+  "分话操作": "Chapter actions",
+  "没有可添加的话": "No chapter to add to",
 };

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import ChapterView, { DRAG_OVERLAY_STYLE } from "./ChapterView";
-import { setLanguagePref } from "@/i18n";
+import { setLanguagePref, translate } from "@/i18n";
 import type { Chapter, ComicTask } from "@/types";
 
 const chapterViewSource = import.meta.glob("./ChapterView.tsx", {
@@ -38,6 +38,7 @@ function render(task: ComicTask): string {
       selectMode={false}
       selectedPaths={new Set()}
       onSelectionChange={noop}
+      onExitSelectMode={noop}
       onMovePages={noop}
       onReorderPages={noop}
       onRemovePage={noop}
@@ -104,5 +105,60 @@ describe("分话视图：拖拽浮层不拦截滚轮", () => {
     expect(DRAG_OVERLAY_STYLE.pointerEvents).toBe("none");
     const src = Object.values(chapterViewSource)[0] ?? "";
     expect(src).toMatch(/<DragOverlay[^>]*style=\{DRAG_OVERLAY_STYLE\}/);
+  });
+});
+
+describe("分话视图：右键图片添加到已有话", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  it("缩略图携带 data-page-path，供右键与菜单键解析目标页面", () => {
+    const html = render(
+      makeTask([{ id: "ch_1", name: "第一话", paths: ["/comic/001.jpg"] }]),
+    );
+    expect(html).toMatch(/<figure[^>]*data-page-path="\/comic\/001\.jpg"/);
+    expect(html).toMatch(/<figure[^>]*data-page-path="\/comic\/002\.jpg"/);
+  });
+
+  it("菜单默认关闭，初始渲染不出现右键菜单", () => {
+    const html = render(
+      makeTask([{ id: "ch_1", name: "第一话", paths: ["/comic/001.jpg"] }]),
+    );
+    expect(html).not.toContain("ctx-menu");
+    expect(html).not.toContain("添加到话");
+  });
+
+  it("列表容器统一承接右键/菜单键，图片菜单包含添加到话子菜单与批量/退出选择逻辑", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain('from "@/lib/chapterMenu"');
+    expect(src).toContain("resolveContextPaths(");
+    expect(src).toContain("availableMoveTargets(");
+    expect(src).toContain("hasChapterOwnership(");
+    expect(src).toMatch(
+      /<ChapterBodyDrop[\s\S]*?onContextMenu=\{handleContextMenu\}[\s\S]*?onKeyDown=\{handleMenuKey\}/,
+    );
+    expect(src).toContain('aria-haspopup="menu"');
+    expect(src).toContain("onPointerEnter={openSubmenu}");
+    expect(src).toContain("ctx-submenu");
+    expect(src).toContain("t(\"添加到话\")");
+    expect(src).toContain("t(\"移出话（变为未分组）\")");
+    expect(src).toContain("t(\"没有可添加的话\")");
+    // 批量操作后清空勾选；批量新建话并移入时退出选择模式，让新话自动进入话名编辑
+    expect(src).toContain("if (fromSelection) onSelectionChange(new Set());");
+    expect(src).toContain("onExitSelectMode();");
+  });
+
+  it("英文界面右键菜单新增文案已本地化", () => {
+    setLanguagePref("en");
+    expect(translate("添加到话")).toBe("Add to chapter");
+    expect(translate("移出话（变为未分组）")).toBe("Remove from chapter");
+    expect(translate("新建话并移入")).toBe("New chapter with this page");
+    expect(translate("新建话并移入 {{n}} 页", { n: 3 })).toBe(
+      "New chapter with 3 pages",
+    );
+    expect(translate("页面操作")).toBe("Page actions");
+    expect(translate("分话操作")).toBe("Chapter actions");
+    expect(translate("没有可添加的话")).toBe("No chapter to add to");
   });
 });
