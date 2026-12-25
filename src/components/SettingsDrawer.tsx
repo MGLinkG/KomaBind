@@ -21,6 +21,8 @@ interface SettingsDrawerProps {
   onOptionsChange: (patch: Partial<PackOptions>) => void;
   /** 按话导出（如有未分组页会先弹确认） */
   onExportAllChapters: () => void;
+  /** 分话导出文件名与包内标题是否不带书名前缀（影响说明文案） */
+  chapterNoBookPrefix: boolean;
   /** 关闭抽屉并切到「分话」视图 */
   onManageChapters: () => void;
 }
@@ -40,6 +42,7 @@ export default function SettingsDrawer({
   onChange,
   onOptionsChange,
   onExportAllChapters,
+  chapterNoBookPrefix,
   onManageChapters,
 }: SettingsDrawerProps) {
   const t = useT();
@@ -90,7 +93,9 @@ export default function SettingsDrawer({
             <div className="drawer-section-title">{t("书籍信息")}</div>
             <div className="field">
               <label>
-                {t("书名（同时作为输出文件名；分话时为「书名-话名.cbz」）")}
+                {chapterNoBookPrefix
+                  ? t("书名（同时作为整本输出文件名；分话时不带书名前缀）")
+                  : t("书名（同时作为输出文件名；分话时为「书名-话名.cbz」）")}
               </label>
               <input
                 className="input"
@@ -191,9 +196,13 @@ export default function SettingsDrawer({
                   })}
                 </ul>
                 <div className="drawer-note">
-                  {t(
-                    "按话导出为「书名-话名.cbz」；未分组页不会自动进入任何话，导出前会提示是否另存为「书名-未分组.cbz」。",
-                  )}
+                  {chapterNoBookPrefix
+                    ? t(
+                        "按话导出为「话名.cbz」（不带书名前缀，已存在的同名文件自动追加 _2 而不覆盖）；未分组页不会自动进入任何话，导出前会提示是否另存为「未分组.cbz」。",
+                      )
+                    : t(
+                        "按话导出为「书名-话名.cbz」；未分组页不会自动进入任何话，导出前会提示是否另存为「书名-未分组.cbz」。",
+                      )}
                 </div>
                 <div className="drawer-chapter-actions">
                   <button
@@ -219,9 +228,13 @@ export default function SettingsDrawer({
             ) : (
               <>
                 <div className="drawer-note">
-                  {t(
-                    "尚未分话。在页序区点击「选择分话」，勾选页面后可打包为 1 话；之后每话导出为「书名-话名.cbz」。",
-                  )}
+                  {chapterNoBookPrefix
+                    ? t(
+                        "尚未分话。在页序区点击「选择分话」，勾选页面后可打包为 1 话；之后每话导出为「话名.cbz」（不带书名前缀）。",
+                      )
+                    : t(
+                        "尚未分话。在页序区点击「选择分话」，勾选页面后可打包为 1 话；之后每话导出为「书名-话名.cbz」。",
+                      )}
                 </div>
                 <div className="drawer-chapter-actions">
                   <button

@@ -22,6 +22,7 @@ import {
   type ChapterSelectionImpact,
 } from "@/lib/chapters";
 import { availableMoveTargets } from "@/lib/chapterMenu";
+import { invertChapterSelection } from "@/lib/chapterSelection";
 import {
   clampZoomIndex,
   defaultZoomIndex,
@@ -70,10 +71,15 @@ interface TaskEditorProps {
   ) => void;
   /** 话排序（拖拽手柄或右键上移/下移）：由上层调整顺序、自动重命名默认话并支持撤销 */
   onReorderChapters: (activeId: string, overId: string) => void;
+  /** 按话名整理话顺序：由上层自然排序 / 倒序排序、自动重命名默认话并支持撤销 */
+  onSortChaptersByName: (dir: "asc" | "desc") => void;
   /** 按当前排序为全部话添加或移除序号前缀（只改展示前缀，不改原名，可撤销） */
   onSetChapterNumbering: (enabled: boolean) => void;
   /** 分话视图大图翻页范围（设置 → 更多选项） */
   chapterViewerScope: ChapterViewerScope;
+  /** 分话导出文件名与包内标题不带书名前缀（分话工具条开关，持久化） */
+  chapterNoBookPrefix: boolean;
+  onToggleChapterNoBookPrefix: () => void;
   /** 应用非破坏性裁剪到指定页面集合（crop 为 null 表示恢复原图） */
   onCropPages: (paths: string[], crop: CropRect | null) => void;
   onRenameChapter: (id: string, name: string) => void;
@@ -118,12 +124,15 @@ function ChapterNameDialog({
   numberPrefix,
   impacts,
   busy,
+  noBookPrefix,
   onCancel,
   onConfirm,
 }: {
   pageCount: number;
   bookTitle: string;
   defaultName: string;
+  /** 分话导出是否不带书名前缀（影响文件名预览与字段说明） */
+  noBookPrefix: boolean;
   /** 任务已启用序号前缀时新话的展示前缀（如 `4. `），仅用于导出文件名预览 */
   numberPrefix: string;
   /** 选中页从已有话移出 / 移空的影响 */
@@ -157,7 +166,11 @@ function ChapterNameDialog({
   }, []);
 
   const trimmed = draft.trim();
-  const fileName = `${chapterFileStem(bookTitle, `${numberPrefix}${trimmed || defaultName}`)}.cbz`;
+  const fileName = `${chapterFileStem(
+    bookTitle,
+    `${numberPrefix}${trimmed || defaultName}`,
+    !noBookPrefix,
+  )}.cbz`;
   const disabled = busy || !trimmed;
 
   return (
@@ -201,7 +214,9 @@ function ChapterNameDialog({
 
           <div className="field">
             <label htmlFor="chapter-name">
-              {t("话名（导出文件为「书名-话名.cbz」）")}
+              {noBookPrefix
+                ? t("话名（导出文件为「话名.cbz」）")
+                : t("话名（导出文件为「书名-话名.cbz」）")}
             </label>
             <input
               id="chapter-name"
@@ -290,6 +305,7 @@ export default function TaskEditor({
   onCreateChapter,
   onMoveChapterPages,
   onReorderChapters,
+  onSortChaptersByName,
   onSetChapterNumbering,
   onCropPages,
   onRenameChapter,
@@ -299,6 +315,8 @@ export default function TaskEditor({
   onMergeChapters,
   onToast,
   chapterViewerScope,
+  chapterNoBookPrefix,
+  onToggleChapterNoBookPrefix,
 }: TaskEditorProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -476,7 +494,15 @@ export default function TaskEditor({
   };
 
   const selectAll = () => setSelected(new Set(task.pages.map((p) => p.path)));
+  const invertSelection = () =>
+    setSelected(invertChapterSelection(selected, task.pages.map((p) => p.path)));
   const clearSelection = () => setSelected(new Set());
+
+  /** 分话视图点击选图后黏住选择条：即使逐张取消到 0 页也保留操作条，按「完成」或 Esc 才退出。 */
+  const handleChapterSelectionChange = useCallback((next: Set<string>) => {
+    setSelected(next);
+    if (next.size > 0) setSelectMode(true);
+  }, []);
 
   // 选择模式下按 Esc 退出（弹窗 / 抽屉打开时由它们自行处理；分话视图由 ChapterView 统一处理）
   useEffect(() => {
@@ -560,7 +586,7 @@ export default function TaskEditor({
           <span className="sb-badge">{t("分话选择")}</span>
           <span className="sb-hint">
             {viewMode === "chapters"
-              ? t("单击选择 · Ctrl/⌘ 多选 · Shift 连选 · 拖动已选页移动")
+              ? t("单击勾选/取消 · Ctrl/⌘ 单选 · Shift 连选 · 拖动已选页移动")
               : t("点击勾选 · Shift 连选")}
           </span>
           <span className="sb-count">
@@ -579,6 +605,17 @@ export default function TaskEditor({
           >
             {t("全选")}
           </button>
+          {viewMode === "chapters" && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={invertSelection}
+              disabled={busy}
+              title={t("反转全部页面的勾选状态")}
+            >
+              {t("反选")}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -805,11 +842,12 @@ export default function TaskEditor({
           busy={busy}
           selectMode={selectMode}
           selectedPaths={selected}
-          onSelectionChange={setSelected}
+          onSelectionChange={handleChapterSelectionChange}
           onExitSelectMode={exitSelectMode}
           onMovePages={onMoveChapterPages}
           onReorderPages={onPagesChange}
           onReorderChapters={onReorderChapters}
+          onSortChaptersByName={onSortChaptersByName}
           onSetChapterNumbering={onSetChapterNumbering}
           onRemovePage={onRemovePage}
           onRenamePage={onRenamePage}
@@ -827,6 +865,8 @@ export default function TaskEditor({
           onStartSelect={startSelect}
           zoom={zoom}
           onZoomStep={zoomStep}
+          chapterNoBookPrefix={chapterNoBookPrefix}
+          onToggleChapterNoBookPrefix={onToggleChapterNoBookPrefix}
         />
       ) : (
         <PageList
@@ -881,6 +921,7 @@ export default function TaskEditor({
         onChange={onChange}
         onOptionsChange={onOptionsChange}
         onExportAllChapters={onExportAllChapters}
+        chapterNoBookPrefix={chapterNoBookPrefix}
         onManageChapters={() => {
           setDrawerOpen(false);
           onViewModeChange("chapters");
@@ -909,6 +950,7 @@ export default function TaskEditor({
           }
           impacts={selectionImpacts}
           busy={busy}
+          noBookPrefix={chapterNoBookPrefix}
           onCancel={() => setChapterDialogOpen(false)}
           onConfirm={handleCreateChapter}
         />

@@ -26,6 +26,7 @@ import {
   renamePathInChapters,
   selectionChapterImpact,
   setChapterNumbering,
+  sortChaptersByName,
   survivingChapterNamesAfterCreate,
   toChineseNumber,
   unassignedFileStem,
@@ -841,3 +842,185 @@ describe("合并话", () => {
     ]);
   });
 });
+
+describe("按话名整理话顺序（sortChaptersByName）", () => {
+  const ch = (
+    id: string,
+    name: string,
+    paths: string[] = [],
+    autoName = false,
+  ): Chapter => (autoName ? { id, name, paths, autoName: true } : { id, name, paths });
+
+  it("少于 2 个话、顺序无变化或同名时返回 null", () => {
+    expect(sortChaptersByName([])).toBeNull();
+    expect(sortChaptersByName([ch("a", "甲")])).toBeNull();
+    expect(sortChaptersByName([ch("a", "Alpha"), ch("b", "Beta")])).toBeNull();
+    expect(sortChaptersByName([ch("a", "同名"), ch("b", "同名")])).toBeNull();
+  });
+
+  it("自然正序：数字按大小、忽略大小写与首尾空格，相似前缀相邻且不改页面归属", () => {
+    const list = [
+      ch("v10", "Vol 10", ["/p/10.jpg"]),
+      ch("v2", "vol 2", ["/p/2.jpg"]),
+      ch("v1b", "Vol 1  extra", ["/p/1b.jpg"]),
+      ch("v1", "  VOL 1 ", ["/p/1.jpg", "/p/1x.jpg"]),
+      ch("alpha", "alpha", []),
+    ];
+    const sorted = sortChaptersByName(list)!;
+    expect(sorted.map((c) => c.id)).toEqual(["alpha", "v1", "v1b", "v2", "v10"]);
+    // 原数组不被修改，各话页面与默认名标记原样保留
+    expect(list.map((c) => c.id)).toEqual(["v10", "v2", "v1b", "v1", "alpha"]);
+    expect(sorted.find((c) => c.id === "v1")?.paths).toEqual(["/p/1.jpg", "/p/1x.jpg"]);
+    expect(sorted.find((c) => c.id === "v1b")?.paths).toEqual(["/p/1b.jpg"]);
+    // 空话（0 页）同样按话名参与排序
+    expect(sorted[0].paths).toEqual([]);
+  });
+
+  it("倒序与正序相反（含 0 页空话）", () => {
+    const list = [
+      ch("alpha", "alpha", ["/p/a.jpg"]),
+      ch("v2", "Vol 2", []),
+      ch("v10", "Vol 10", ["/p/10.jpg"]),
+    ];
+    expect(sortChaptersByName(list, "desc")!.map((c) => c.id)).toEqual([
+      "v10",
+      "v2",
+      "alpha",
+    ]);
+  });
+
+  it("默认名话按解析出的序号排序（不受汉字字面顺序影响），并保留 autoName", () => {
+    const autos = [
+      ch("c3", "第三话", ["/p/3.jpg"], true),
+      ch("c1", "第一话", ["/p/1.jpg"], true),
+      ch("c10", "第十话", ["/p/10.jpg"], true),
+      ch("c2", "第二话", ["/p/2.jpg"], true),
+    ];
+    const sorted = sortChaptersByName(autos)!;
+    expect(sorted.map((c) => c.id)).toEqual(["c1", "c2", "c3", "c10"]);
+    expect(sorted.every((c) => c.autoName === true)).toBe(true);
+    expect(sortChaptersByName(autos, "desc")!.map((c) => c.id)).toEqual([
+      "c10",
+      "c3",
+      "c2",
+      "c1",
+    ]);
+  });
+
+  it("多语言默认名（Chapter / 章 / N장）按序号排序，与自定义话名混排保持稳定", () => {
+    const list = [
+      ch("en10", "Chapter 10", [], true),
+      ch("custom", "My chapter", ["/p/m.jpg"]),
+      ch("en2", "chapter 2", [], true),
+      ch("empty", "note", []),
+      ch("en1", "Chapter 1", [], true),
+    ];
+    expect(sortChaptersByName(list)!.map((c) => c.id)).toEqual([
+      "en1",
+      "en2",
+      "en10",
+      "custom",
+      "empty",
+    ]);
+    // 日文 / 韩文默认模板各自按序号排序（中文「章 3」与「10장」跨文字排序依系统 locale，不在此断言）
+    expect(
+      sortChaptersByName([
+        ch("ja3", "章 3", [], true),
+        ch("ja1", "章 1", [], true),
+      ])!.map((c) => c.id),
+    ).toEqual(["ja1", "ja3"]);
+    expect(
+      sortChaptersByName([
+        ch("ko10", "10장", [], true),
+        ch("ko2", "2장", [], true),
+      ])!.map((c) => c.id),
+    ).toEqual(["ko2", "ko10"]);
+  });
+
+  it("排序后配合 renumberAutoChapters：默认名话按顺序重编号，自定义话名不变不占号", () => {
+    const list = [
+      ch("c3", "第三话", ["/p/3.jpg"], true),
+      ch("custom", "zzz 自定义", ["/p/z.jpg"]),
+      ch("c1", "第一话", ["/p/1.jpg"], true),
+      ch("c2", "第二话", ["/p/2.jpg"], true),
+    ];
+    const sorted = sortChaptersByName(list)!;
+    // 默认名话之间按序号排序（自定义话与中文的相对位置依系统 locale）
+    expect(
+      sorted.filter((c) => c.autoName).map((c) => c.id),
+    ).toEqual(["c1", "c2", "c3"]);
+    const { chapters: renamed } = renumberAutoChapters(sorted);
+    // 默认名话按新位置重编号并跳过自定义名话；自定义话名与页面保持原样
+    expect(renamed.filter((c) => c.autoName).map((c) => c.name)).toEqual([
+      "第一话",
+      "第二话",
+      "第三话",
+    ]);
+    expect(renamed.find((c) => c.id === "custom")?.name).toBe("zzz 自定义");
+    expect(renamed.find((c) => c.id === "custom")?.paths).toEqual(["/p/z.jpg"]);
+    // 把默认名话放到非默认名位置时，重编号按 autoName 出现顺序从 1 计
+    const scrambled = [
+      { ...ch("c3b", "自定义名", ["/p/3.jpg"], true) },
+      ch("c1b", "第九话", [], true),
+      ch("c2a", "第十话", [], true),
+    ];
+    const renumbered = renumberAutoChapters(sortChaptersByName(scrambled)!);
+    expect(
+      renumbered.chapters.filter((c) => c.autoName).map((c) => c.name),
+    ).toEqual(["第一话", "第二话", "第三话"]);
+  });
+});
+
+describe("分话导出不带书名前缀", () => {
+  it("文件名主干可选只用话名并保持非法字符清洗", () => {
+    expect(chapterFileStem("海贼王", "第一话", false)).toBe("第一话");
+    expect(chapterFileStem("A/B", "第1话:序", false)).toBe("第1话_序");
+    // 默认仍带书名，避免影响未开启该选项的导出
+    expect(chapterFileStem("海贼王", "第一话")).toBe("海贼王-第一话");
+  });
+
+  it("分话导出任务标题（文件与 ComicInfo Title）可只用话名", () => {
+    const t = task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+    ]);
+    const ch = t.chapters[0];
+    expect(buildChapterTask(t, ch, false)?.title).toBe("第一话");
+    expect(buildChapterTask(t, ch, true)?.title).toBe("海贼王-第一话");
+    expect(buildChapterTask(t, ch)?.title).toBe("海贼王-第一话");
+    // 包内页面与元数据保持不变
+    const sub = buildChapterTask(t, ch, false);
+    expect(sub?.pages.map((p) => p.filename)).toEqual(["001.jpg", "002.jpg"]);
+    expect(sub?.author).toBe("尾田");
+  });
+
+  it("未分组另存文件名与任务标题也可只用「未分组」", () => {
+    const t = task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+    ]);
+    expect(unassignedFileStem("海贼王", false)).toBe("未分组");
+    expect(unassignedFileStem("A/B", false)).toBe("未分组");
+    expect(buildUnassignedTask(t, false)?.title).toBe("未分组");
+    expect(buildUnassignedTask(t, true)?.title).toBe("海贼王-未分组");
+  });
+
+  it("导出规划开启不带书名时：分话与未分组草稿都不含书名，未分话整本保持原书名", () => {
+    const split = task([
+      { id: "a", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+      { id: "b", name: "第二话", paths: ["/comic/003.jpg"] },
+    ]);
+    const plan = planTaskExport(split, true, false);
+    expect(plan.drafts.map((t) => t.title)).toEqual([
+      "第一话",
+      "第二话",
+      "未分组",
+    ]);
+    expect(plan.chapterCount).toBe(2);
+    expect(plan.unassignedPages).toBe(3);
+    // 整本任务不因该选项改名
+    const plain = task();
+    const plainPlan = planTaskExport(plain, true, false);
+    expect(plainPlan.whole).toBe(true);
+    expect(plainPlan.drafts[0].title).toBe("海贼王");
+  });
+});
+

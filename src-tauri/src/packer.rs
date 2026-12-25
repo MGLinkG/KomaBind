@@ -212,22 +212,35 @@ pub fn pack_task(
 }
 
 /// 批量打包：每本输出为 `输出目录/书名.cbz`；同批次同名（忽略大小写）自动追加 `_2`、`_3`…
+/// `avoid_existing` 为 true 时还会避开输出目录中已存在的同名文件（同样追加 `_2`、`_3`…），
+/// 用于分话导出不带书名前缀时避免覆盖已有 CBZ；为 false 时保持原有覆盖行为。
 pub fn pack_batch(
     tasks: &[ComicTask],
     options: PackOptions,
     output_dir: &Path,
+    avoid_existing: bool,
 ) -> Result<Vec<PackResult>, String> {
     fs::create_dir_all(output_dir).map_err(|e| format!("创建输出目录失败：{e}"))?;
     let mut used: HashSet<String> = HashSet::new();
+    // 预先收集目录已有文件名（小写），与同批去重共用一套忽略大小写的占用集合
+    if avoid_existing {
+        let entries = fs::read_dir(output_dir).map_err(|e| format!("读取输出目录失败：{e}"))?;
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                used.insert(name.to_ascii_lowercase());
+            }
+        }
+    }
     let mut results = Vec::with_capacity(tasks.len());
     for task in tasks {
         let stem = sanitize_filename(&task.title);
         let mut filename = format!("{stem}.cbz");
         let mut n = 2;
-        while !used.insert(filename.to_ascii_lowercase()) {
+        while used.contains(&filename.to_ascii_lowercase()) {
             filename = format!("{stem}_{n}.cbz");
             n += 1;
         }
+        used.insert(filename.to_ascii_lowercase());
         results.push(pack_task(task, options, &output_dir.join(filename))?);
     }
     Ok(results)
@@ -470,6 +483,7 @@ mod tests {
             &[make_task("a"), make_task("b")],
             PackOptions::default(),
             &out_dir,
+            false,
         )
         .unwrap();
         let names: Vec<String> = results
@@ -485,6 +499,57 @@ mod tests {
         assert_eq!(names, vec!["未命名.cbz", "未命名_2.cbz"]);
         assert!(out_dir.join("未命名.cbz").exists());
         assert!(out_dir.join("未命名_2.cbz").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pack_batch_avoids_existing_files_when_enabled() {
+        let dir = tmpdir("batch-avoid");
+        let img = dir.join("1.jpg");
+        fs::write(&img, b"x").unwrap();
+        let page = PageImage {
+            path: img.to_string_lossy().to_string(),
+            filename: "1.jpg".into(),
+            crop: None,
+        };
+        let make_task = |id: &str| ComicTask {
+            id: id.into(),
+            title: "第一话".into(),
+            author: String::new(),
+            series: String::new(),
+            volume: String::new(),
+            reading_direction: ReadingDirection::LeftToRight,
+            pages: vec![page.clone()],
+            source_dir: None,
+        };
+
+        let out_dir = dir.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        // 已有同名（含大小写不同）与 _2 文件：开启避让后应从 _3 开始，且原文件内容不被覆盖
+        fs::write(out_dir.join("第一话.cbz"), b"keep-1").unwrap();
+        fs::write(out_dir.join("第一话_2.CBZ"), b"keep-2").unwrap();
+
+        let results = pack_batch(
+            &[make_task("a"), make_task("b")],
+            PackOptions::default(),
+            &out_dir,
+            true,
+        )
+        .unwrap();
+        let names: Vec<String> = results
+            .iter()
+            .map(|r| {
+                Path::new(&r.output_path)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(names, vec!["第一话_3.cbz", "第一话_4.cbz"]);
+        assert_eq!(fs::read(out_dir.join("第一话.cbz")).unwrap(), b"keep-1");
+        assert_eq!(fs::read(out_dir.join("第一话_2.CBZ")).unwrap(), b"keep-2");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -36,7 +36,7 @@ const task: ComicTask = {
 const options = {} as PackOptions;
 const sortState: SortState = { key: "filename", dir: "asc" };
 
-function render(viewMode: EditorView): string {
+function render(viewMode: EditorView, noBookPrefix = false): string {
   return renderToStaticMarkup(
     <TaskEditor
       task={task}
@@ -57,8 +57,11 @@ function render(viewMode: EditorView): string {
       onCreateChapter={async () => null}
       onMoveChapterPages={noop}
       onReorderChapters={noop}
+      onSortChaptersByName={noop}
       onSetChapterNumbering={noop}
       chapterViewerScope="book"
+      chapterNoBookPrefix={noBookPrefix}
+      onToggleChapterNoBookPrefix={noop}
       onCropPages={noop}
       onRenameChapter={noop}
       onRemoveChapter={noop}
@@ -99,8 +102,15 @@ describe("分话视图：缩放、直接选择操作条与移动到话", () => {
     expect(src).toContain('t("移动到话…")');
     expect(src).toContain('t("新建话…")');
     expect(src).toContain(
-      't("单击选择 · Ctrl/⌘ 多选 · Shift 连选 · 拖动已选页移动")',
+      't("单击勾选/取消 · Ctrl/⌘ 单选 · Shift 连选 · 拖动已选页移动")',
     );
+    expect(src).toContain('t("反选")');
+    expect(src).toContain('t("反转全部页面的勾选状态")');
+    expect(src).toContain("invertChapterSelection(selected, task.pages.map((p) => p.path))");
+    // 分话视图点击选图后黏住选择条，选中归零也不自动退出
+    expect(src).toContain("const handleChapterSelectionChange = useCallback(");
+    expect(src).toContain("if (next.size > 0) setSelectMode(true);");
+    expect(src).toContain("onSelectionChange={handleChapterSelectionChange}");
     expect(src).toContain("viewMode === \"chapters\" && selected.size > 0");
     expect(src).toContain("<MoveToChapterDialog");
     expect(src).toContain("onConfirm={handleCreateChapter}");
@@ -136,3 +146,45 @@ describe("分话视图：缩放、直接选择操作条与移动到话", () => {
     expect(text).not.toMatch(/[\u4e00-\u9fff]/);
   });
 });
+
+describe("分话导出不带书名前缀：编辑器接入", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  it("开关状态传入分话视图、命名弹窗预览与打包信息抽屉", () => {
+    const onHtml = render("chapters", true);
+    expect(onHtml).toContain('aria-pressed="true"');
+    expect(onHtml).toContain('title="导出为「第一话.cbz」"');
+    const offHtml = render("chapters", false);
+    expect(offHtml).toContain('aria-pressed="false"');
+    expect(offHtml).toContain('title="导出为「测试漫画-第一话.cbz」"');
+
+    const src = Object.values(taskEditorSource)[0] ?? "";
+    expect(src).toContain("chapterNoBookPrefix={chapterNoBookPrefix}");
+    expect(src).toContain("onToggleChapterNoBookPrefix={onToggleChapterNoBookPrefix}");
+    expect(src).toContain("noBookPrefix={chapterNoBookPrefix}");
+    expect(src).toContain("!noBookPrefix");
+    expect(src).toContain('t("话名（导出文件为「话名.cbz」）")');
+    expect(src).toContain('t("话名（导出文件为「书名-话名.cbz」）")');
+  });
+
+  it("英文界面开关文案与命名弹窗说明无中文残留", () => {
+    setLanguagePref("en");
+    const html = render("chapters", true);
+    expect(html).toContain("Omit book title in file name");
+    expect(html).toContain("Collapse all");
+    const text = html
+      .replaceAll("ChapOne", "")
+      .replaceAll("第一话", "")
+      .replaceAll("第二话", "")
+      .replaceAll("测试漫画", "")
+      .replaceAll("001.jpg", "")
+      .replaceAll("002.jpg", "");
+    expect(text).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(translate("话名（导出文件为「话名.cbz」）")).toBe(
+      'Chapter name (exported file is "ChapterName.cbz")',
+    );
+  });
+});
+

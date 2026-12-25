@@ -374,17 +374,24 @@ fn pack_cbz(
     packer::pack_task(&task, options, &out)
 }
 
-/// 批量打包：每本输出为 `输出目录/书名.cbz`。仅允许打包会话白名单内的页面。
+/// 批量打包：每本输出为 `输出目录/书名.cbz`；`avoid_existing` 为 true 时避开目录已有同名文件。
+/// 仅允许打包会话白名单内的页面。
 #[tauri::command]
 fn pack_batch(
     tasks: Vec<ComicTask>,
     options: PackOptions,
     output_dir: String,
+    avoid_existing: Option<bool>,
 ) -> Result<Vec<PackResult>, String> {
     for task in &tasks {
         access::ensure_pages_authorized(&task.pages)?;
     }
-    packer::pack_batch(&tasks, options, &PathBuf::from(output_dir))
+    packer::pack_batch(
+        &tasks,
+        options,
+        &PathBuf::from(output_dir),
+        avoid_existing.unwrap_or(false),
+    )
 }
 
 /// 获取（必要时生成）列表 / 网格缩略图，返回缓存文件路径。

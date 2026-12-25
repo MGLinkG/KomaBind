@@ -4896,13 +4896,13 @@ select {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  min-width: 188px;
-  max-width: 260px;
-  max-height: min(320px, 64vh);
+  min-width: 240px;
+  max-width: 320px;
+  max-height: min(380px, 68vh);
   overflow: hidden;
-  padding: 5px;
+  padding: 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--shadow-md);
   animation: ctx-menu-in 120ms ease-out;
@@ -4917,11 +4917,11 @@ select {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 .ctx-submenu-search-icon {
   position: absolute;
-  left: 8px;
+  left: 10px;
   display: inline-flex;
   align-items: center;
   color: var(--muted);
@@ -4929,13 +4929,13 @@ select {
 }
 .ctx-submenu-input {
   width: 100%;
-  height: 28px;
-  padding: 0 28px 0 26px;
+  height: 34px;
+  padding: 0 32px 0 30px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--surface-2);
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   outline: none;
   transition: border-color var(--dur-fast), box-shadow var(--dur-fast), background var(--dur-fast);
@@ -4951,18 +4951,18 @@ select {
 }
 .ctx-submenu-clear {
   position: absolute;
-  right: 4px;
+  right: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   transition: background var(--dur-fast), color var(--dur-fast);
@@ -4977,34 +4977,49 @@ select {
 .ctx-submenu-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* 子菜单选项固定高度、不参与 flex 收缩：选项变多时由列表滚动承载，避免被压扁挤在一起 */
+.ctx-submenu-list > .ctx-menu-item {
+  flex: 0 0 auto;
+  height: 36px;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.2;
+}
 .ctx-submenu-empty {
-  padding: 12px 8px;
+  padding: 16px 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   text-align: center;
   white-space: normal;
 }
 .ctx-submenu .cg-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
 }
 .ctx-submenu-name {
   flex: 1;
   min-width: 0;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ctx-submenu-count {
   flex-shrink: 0;
-  font-size: 11px;
+  padding-left: 6px;
+  font-size: 12px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
@@ -5779,4 +5794,75 @@ select {
   font-family: var(--font-num);
   font-size: 11.5px;
   color: var(--muted);
+}
+
+/* 分话工具条「按名称排序」方向指示 */
+.cv-sort-btn {
+  gap: 4px;
+}
+.cv-sort-dir {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+/* ---------- 分话收起 / 展开 ---------- */
+.cg-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.cg-collapse + .cg-drag-handle {
+  margin-left: 0;
+}
+.cg-collapse:hover {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+.cg-collapse:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.cg-collapse svg {
+  transition: transform var(--dur-fast) ease;
+}
+.chapter-group.collapsed .cg-collapse svg {
+  transform: rotate(-90deg);
+}
+.chapter-group.collapsed .chapter-group-head {
+  border-bottom-color: transparent;
+}
+.cg-selected {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+  font-family: var(--font-num);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 分话工具条：伸缩换行，新增的开关/收起按钮在窄窗口不挤出画面 */
+.cv-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* 「文件名不带书名」开关激活态 */
+.cv-no-book-btn.active {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent);
 }

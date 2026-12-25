@@ -125,10 +125,10 @@ describe("右键菜单滚动收起判定", () => {
     expect(shouldDismissMenuOnScroll(targetOutside)).toBe(true);
   });
 
-  it("window / document 等无 closest 的滚动目标收起菜单", () => {
-    expect(shouldDismissMenuOnScroll(null)).toBe(true);
-    expect(shouldDismissMenuOnScroll(undefined)).toBe(true);
-    expect(shouldDismissMenuOnScroll({})).toBe(true);
+  it("document / window 等无 closest 的滚动目标不收起菜单（WebView 聚焦输入框时的滚动定位）", () => {
+    expect(shouldDismissMenuOnScroll(null)).toBe(false);
+    expect(shouldDismissMenuOnScroll(undefined)).toBe(false);
+    expect(shouldDismissMenuOnScroll({})).toBe(false);
   });
 });
 

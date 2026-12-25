@@ -191,7 +191,9 @@ describe("设置 · 常规页的关闭行为", () => {
   });
 });
 
-function renderMore(scope: "book" | "group" = "book"): string {
+function renderMore(
+  scope: "book" | "group" = DEFAULT_CHAPTER_VIEWER_SCOPE,
+): string {
   return plain(renderToStaticMarkup(
     <SettingsModal
       open
@@ -222,20 +224,21 @@ function renderMore(scope: "book" | "group" = "book"): string {
 }
 
 describe("设置 · 更多选项页的分话视图大图翻页范围", () => {
-  it("中文界面：提供整本页序与仅当前组内两个选项，默认整本页序高亮", () => {
-    const html = renderMore("book");
+  it("中文界面：提供整本页序与仅当前组内两个选项，默认仅当前组内高亮", () => {
+    expect(DEFAULT_CHAPTER_VIEWER_SCOPE).toBe("group");
+    const html = renderMore();
     expect(html).toContain("更多选项");
     expect(html).toContain("分话视图大图翻页范围");
     expect(html).toContain("整本页序");
     expect(html).toContain("仅当前组内");
-    expect(html).toMatch(/class="active"[^>]*aria-pressed="true"[^>]*>整本页序</);
-    expect(html).not.toMatch(/class="active"[^>]*>仅当前组内</);
-  });
-
-  it("选择仅当前组内时对应按钮高亮", () => {
-    const html = renderMore("group");
     expect(html).toMatch(/class="active"[^>]*aria-pressed="true"[^>]*>仅当前组内</);
     expect(html).not.toMatch(/class="active"[^>]*>整本页序</);
+  });
+
+  it("显式选择整本页序时对应按钮高亮", () => {
+    const html = renderMore("book");
+    expect(html).toMatch(/class="active"[^>]*aria-pressed="true"[^>]*>整本页序</);
+    expect(html).not.toMatch(/class="active"[^>]*>仅当前组内</);
   });
 
   it("英文界面无中文残留，选项与说明完整翻译", () => {

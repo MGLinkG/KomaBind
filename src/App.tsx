@@ -94,6 +94,7 @@ import {
   renamePathInChapters,
   renumberAutoChapters,
   reorderChapters,
+  sortChaptersByName,
   setChapterNumbering,
   survivingChapterNamesAfterCreate,
   type ChapterMoveTarget,
@@ -308,6 +309,16 @@ export default function App() {
   const [viewMode, setViewMode] = usePersistentState<EditorView>(
     "komabind.viewMode",
     "list",
+  );
+  // 分话导出是否不带书名前缀（分话工具条开关，持久化；开启后文件名与包内标题都只用话名）
+  const [rawChapterNoBookPrefix, setChapterNoBookPrefix] = usePersistentState<boolean>(
+    "komabind.export.chapterNoBookPrefix",
+    false,
+  );
+  const chapterNoBookPrefix = rawChapterNoBookPrefix === true;
+  const toggleChapterNoBookPrefix = useCallback(
+    () => setChapterNoBookPrefix((prev) => !(prev === true)),
+    [setChapterNoBookPrefix],
   );
   // 分话视图大图翻页范围（设置 → 更多选项），默认整本页序；首次启动提醒只展示一次
   const [rawChapterViewerScope, setRawChapterViewerScope] =
@@ -2011,7 +2022,9 @@ export default function App() {
     async (includeUnassigned: boolean) => {
       const valid = tasks.filter((t) => t.pages.length > 0);
       if (valid.length === 0) return;
-      const plans = valid.map((t) => planTaskExport(t, includeUnassigned));
+      const plans = valid.map((t) =>
+        planTaskExport(t, includeUnassigned, !chapterNoBookPrefix),
+      );
       const drafts = plans.flatMap((p) => p.drafts);
       if (drafts.length === 0) return;
       const chapteredCount = plans.filter((p) => !p.whole).length;
@@ -2020,7 +2033,7 @@ export default function App() {
       if (!dir) return;
       setBusy(true);
       try {
-        const rs = await packBatch(drafts, options, dir);
+        const rs = await packBatch(drafts, options, dir, chapterNoBookPrefix);
         if (chapteredCount > 0) {
           const tail =
             includeUnassigned && unassignedTotal > 0
@@ -2050,7 +2063,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [tasks, options, pushToast, t],
+    [tasks, options, chapterNoBookPrefix, pushToast, t],
   );
 
   const handlePackAll = useCallback(() => {
@@ -2067,11 +2080,15 @@ export default function App() {
   }, [tasks, runPackAll]);
 
   // ---------- 分话打包 ----------
-  /** 导出单个话：构造虚拟任务（Title 与文件名 = 书名-话名），弹出保存对话框后打包。 */
+  /**
+   * 导出单个话：构造虚拟任务（Title 与文件名默认「书名-话名」，开启「文件名不带书名」后
+   * 只用话名），弹出保存对话框后打包。
+   */
   const exportChapterTask = useCallback(
     async (task: ComicTask, chapter: Chapter) => {
       const displayName = chapterDisplayName(task.chapters, chapter);
-      const sub = buildChapterTask(task, chapter);
+      const includeBookTitle = !chapterNoBookPrefix;
+      const sub = buildChapterTask(task, chapter, includeBookTitle);
       if (!sub) {
         pushToast(
           "err",
@@ -2080,7 +2097,7 @@ export default function App() {
         return;
       }
       const out = await pickSavePath(
-        `${chapterFileStem(task.title, displayName)}.cbz`,
+        `${chapterFileStem(task.title, displayName, includeBookTitle)}.cbz`,
       );
       if (!out) return;
       setBusy(true);
@@ -2099,7 +2116,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [options, pushToast, t],
+    [options, chapterNoBookPrefix, pushToast, t],
   );
 
   /**
@@ -2264,6 +2281,45 @@ export default function App() {
     [activeTask, pushToast, t],
   );
 
+  /**
+   * 按名称整理话顺序（自然排序 / 倒序可切换）：仅调整话顺序，并对未改名的默认名话
+   * 按新顺序自动重编号（跳过自定义名话）；提示条支持一次撤销恢复操作前的话列表。
+   */
+  const handleSortChaptersByName = useCallback(
+    (dir: "asc" | "desc") => {
+      if (!activeTask) return;
+      const task = activeTask;
+      const before = task.chapters;
+      const sorted = sortChaptersByName(before, dir);
+      if (!sorted) return;
+      const { chapters: nextChapters, renamedCount } = renumberAutoChapters(sorted);
+      const nextTask: ComicTask = { ...task, chapters: nextChapters };
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? nextTask : t)));
+      pushToast(
+        "ok",
+        renamedCount > 0
+          ? t("已按名称整理 {{n}} 话，并自动重命名 {{m}} 个默认话", {
+              n: sorted.length,
+              m: renamedCount,
+            })
+          : t("已按名称整理 {{n}} 话", { n: sorted.length }),
+        {
+          label: t("撤销"),
+          onClick: () => {
+            setTasks((prev) =>
+              prev.map((t) =>
+                t.id === task.id && t.chapters === nextChapters
+                  ? { ...t, chapters: before }
+                  : t,
+              ),
+            );
+          },
+        },
+      );
+    },
+    [activeTask, pushToast, t],
+  );
+
   const handleRenameChapter = useCallback(
     (id: string, name: string) => {
       if (!activeTask) return;
@@ -2424,10 +2480,10 @@ export default function App() {
     [activeTask, exportChapterTask],
   );
 
-  /** 按话导出全部（可选把未分组页另存为「书名-未分组.cbz」）。 */
+  /** 按话导出全部（可选把未分组页另存；开启「文件名不带书名」后文件名与包内标题都只用话名）。 */
   const exportAllChapters = useCallback(
     async (task: ComicTask, includeUnassigned: boolean) => {
-      const plan = planTaskExport(task, includeUnassigned);
+      const plan = planTaskExport(task, includeUnassigned, !chapterNoBookPrefix);
       if (plan.chapterCount === 0) {
         pushToast(
           "err",
@@ -2439,7 +2495,12 @@ export default function App() {
       if (!dir) return;
       setBusy(true);
       try {
-        const rs = await packBatch(plan.drafts, options, dir);
+        const rs = await packBatch(
+          plan.drafts,
+          options,
+          dir,
+          chapterNoBookPrefix,
+        );
         let msg: string;
         if (includeUnassigned && plan.unassignedPages > 0) {
           msg = t(
@@ -2470,7 +2531,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [options, pushToast, t],
+    [options, chapterNoBookPrefix, pushToast, t],
   );
 
   /** 统一入口：当前任务按话导出；有未分组页时先弹确认，避免静默漏页。 */
@@ -2511,18 +2572,18 @@ export default function App() {
   // 弹窗展示用的实时统计
   const currentExportPlan =
     exportDialog?.kind === "current" && activeTask && hasUsableChapters(activeTask.chapters)
-      ? planTaskExport(activeTask, false)
+      ? planTaskExport(activeTask, false, !chapterNoBookPrefix)
       : null;
   const batchExportInfo = useMemo(() => {
     if (exportDialog?.kind !== "batch") return null;
     const valid = tasks.filter((t) => t.pages.length > 0);
     const chaptered = valid.filter((t) => hasUsableChapters(t.chapters));
     const unassigned = chaptered.reduce(
-      (n, t) => n + planTaskExport(t, false).unassignedPages,
+      (n, t) => n + planTaskExport(t, false, !chapterNoBookPrefix).unassignedPages,
       0,
     );
     return { chapteredCount: chaptered.length, unassigned };
-  }, [exportDialog, tasks]);
+  }, [exportDialog, tasks, chapterNoBookPrefix]);
 
   const openExternal = useCallback(
     (url: string) => {
@@ -2572,6 +2633,7 @@ export default function App() {
               onCreateChapter={handleCreateChapter}
               onMoveChapterPages={handleMoveChapterPages}
               onReorderChapters={handleReorderChapters}
+              onSortChaptersByName={handleSortChaptersByName}
               onSetChapterNumbering={handleSetChapterNumbering}
               onCropPages={handleCropPages}
               onRenameChapter={handleRenameChapter}
@@ -2581,6 +2643,8 @@ export default function App() {
               onMergeChapters={handleMergeChapters}
               onToast={pushToast}
               chapterViewerScope={chapterViewerScope}
+              chapterNoBookPrefix={chapterNoBookPrefix}
+              onToggleChapterNoBookPrefix={toggleChapterNoBookPrefix}
             />
           ) : (
             <EmptyState onScan={handleScan} onCreateTask={openCreateTask} />
@@ -2786,10 +2850,16 @@ export default function App() {
               pages: currentExportPlan.unassignedPages,
             },
           )}
-          hint={t(
-            "每话输出为「书名-话名.cbz」；也可将未分组页另存为「{{stem}}-未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
-            { stem: sanitizeFilename(activeTask.title) },
-          )}
+          hint={
+            chapterNoBookPrefix
+              ? t(
+                  "每话直接以话名输出为「话名.cbz」（不带书名）；也可将未分组页另存为「未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
+                )
+              : t(
+                  "每话输出为「书名-话名.cbz」；也可将未分组页另存为「{{stem}}-未分组.cbz」。之后仍可用底部「整本打包」导出全部页面。",
+                  { stem: sanitizeFilename(activeTask.title) },
+                )
+          }
           onlyLabel={t("仅导出分话")}
           includeLabel={t("未分组另存")}
           busy={busy}
@@ -2812,9 +2882,15 @@ export default function App() {
               pages: batchExportInfo.unassigned,
             },
           )}
-          hint={t(
-            "已分话任务每话输出「书名-话名.cbz」；选择另存后，每本含未分组页的书会额外输出「书名-未分组.cbz」。",
-          )}
+          hint={
+            chapterNoBookPrefix
+              ? t(
+                  "已分话任务每话直接以话名输出「话名.cbz」（不带书名，自动避开已有同名文件）；选择另存后，每本含未分组页的书会额外输出「未分组.cbz」。",
+                )
+              : t(
+                  "已分话任务每话输出「书名-话名.cbz」；选择另存后，每本含未分组页的书会额外输出「书名-未分组.cbz」。",
+                )
+          }
           onlyLabel={t("忽略未分组页")}
           includeLabel={t("未分组页一并另存")}
           busy={busy}

@@ -60,8 +60,12 @@ export function hasChapterOwnership(
 }
 
 /**
- * 右键菜单滚动时的收起判定：菜单内部滚动（包括「添加到话」子菜单自身的滚轮与拖动滚动条）
- * 不应收起菜单，否则长话列表无法滚动选择；只有菜单外部的滚动才收起。
+ * 右键菜单滚动时的收起判定：
+ * - 菜单内部滚动（包括「添加到话」子菜单自身的滚轮与拖动滚动条）不应收起菜单，
+ *   否则长话列表无法滚动选择；
+ * - 无 closest 的非元素目标（document / window 等）通常是 WebView 自身为露显聚焦输入框
+ *   而做的滚动定位，并非用户在滚动菜单外内容，也不收起；
+ * - 仅菜单外真实元素发生滚动时才收起菜单。
  */
 export function shouldDismissMenuOnScroll(target: unknown): boolean {
   if (
@@ -76,5 +80,5 @@ export function shouldDismissMenuOnScroll(target: unknown): boolean {
       ) === null
     );
   }
-  return true;
+  return false;
 }

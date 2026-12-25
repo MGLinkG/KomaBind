@@ -190,8 +190,15 @@ export function packBatch(
   tasks: ComicTask[],
   options: PackOptions,
   outputDir: string,
+  /** 为 true 时避开输出目录已有同名文件（自动追加 _2、_3…），不覆盖已有 CBZ */
+  avoidExisting = false,
 ): Promise<PackResult[]> {
-  return invokeCmd<PackResult[]>("pack_batch", { tasks, options, outputDir });
+  return invokeCmd<PackResult[]>("pack_batch", {
+    tasks,
+    options,
+    outputDir,
+    avoidExisting,
+  });
 }
 
 /** 获取（必要时由后端生成）列表/网格缩略图，返回缓存文件路径；传入 crop 时返回裁剪后的缩略图。 */

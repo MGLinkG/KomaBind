@@ -1,4 +1,4 @@
-import { sanitizeFilename } from "./filename";
+import { naturalCompare, sanitizeFilename } from "./filename";
 import { getLanguage, translate as tr } from "@/i18n";
 import type { Chapter, ComicTask, PageImage } from "@/types";
 
@@ -313,6 +313,44 @@ export function reorderChapters(
 }
 
 /**
+ * 话名排序键：可解析为章节序号的名称（如「第一话」「Chapter 10」「章 3」「2장」）把序号补零
+ * 写回原模板中，使自然排序按序号大小排列；其他自定义话名原样参与自然排序。
+ */
+function chapterNameSortKey(name: string): string {
+  const trimmed = name.trim();
+  const n = chapterNumberFromName(trimmed);
+  if (n === null) return trimmed;
+  const padded = String(n).padStart(6, "0");
+  const zh = trimmed.match(/^(第\s*)(.+?)(\s*[话話])$/);
+  if (zh) return `${zh[1]}${padded}${zh[3]}`;
+  return trimmed.replace(/\d{1,4}/, padded);
+}
+
+/**
+ * 按话名整理话顺序（类似按文件名自然排序）：
+ * - 按原话名自然排序（数字按数值大小比较、忽略大小写与首尾空格），相似前缀的话相邻；
+ * - 默认名话（第一话、第二话、Chapter 2、章 3、2장 等）按解析出的序号排列，
+ *   不受汉字 / 文本字面顺序影响；
+ * - 0 页空话同样参与按名称排序；仅调整话顺序，不改各话页面与整本页序；
+ * - 顺序与当前完全一致时返回 null（调用方据此跳过更新与提示）。
+ */
+export function sortChaptersByName(
+  chapters: Chapter[],
+  dir: "asc" | "desc" = "asc",
+): Chapter[] | null {
+  if (chapters.length < 2) return null;
+  const sorted = chapters.slice().sort((a, b) => {
+    const cmp = naturalCompare(
+      chapterNameSortKey(a.name),
+      chapterNameSortKey(b.name),
+    );
+    return dir === "desc" ? -cmp : cmp;
+  });
+  if (sorted.every((c, i) => c.id === chapters[i].id)) return null;
+  return sorted;
+}
+
+/**
  * 合并若干话到目标话：
  * - 结果保留在目标话原位置（id 沿用目标话），其他被合并话移除；
  * - 页面取目标话与各被合并话的并集，统一按整本页序排列（忽略已不在页序中的路径）；
@@ -428,46 +466,72 @@ export function chapterColorIndex(chapters: Chapter[], id: string): number {
   return i < 0 ? 0 : i % CHAPTER_COLORS;
 }
 
-/** 分话导出的文件主干：`书名-话名`（非法字符清洗后）。 */
-export function chapterFileStem(bookTitle: string, chapterName: string): string {
-  return sanitizeFilename(`${bookTitle}-${chapterName}`);
+/**
+ * 分话导出的文件主干：默认 `书名-话名`；includeBookTitle 为 false 时只用 `话名`
+ * （非法字符清洗后），用于「不带书名前缀」导出选项。
+ */
+export function chapterFileStem(
+  bookTitle: string,
+  chapterName: string,
+  includeBookTitle = true,
+): string {
+  return sanitizeFilename(
+    includeBookTitle ? `${bookTitle}-${chapterName}` : chapterName,
+  );
 }
 
 /**
  * 为某一话构造导出用的虚拟任务：
- * - title = `书名-话名`（同时作为文件名与 ComicInfo 的 Title）
+ * - title = `书名-话名`（同时作为文件名与 ComicInfo 的 Title）；
+ *   includeBookTitle 为 false 时只用 `话名`
  * - pages = 该话页面（按整本页序）
  * - 空话返回 null（不导出）
  * 其余元数据（作者/系列/卷号/阅读方向）沿用原任务。
  */
-export function buildChapterTask(task: ComicTask, chapter: Chapter): ComicTask | null {
+export function buildChapterTask(
+  task: ComicTask,
+  chapter: Chapter,
+  includeBookTitle = true,
+): ComicTask | null {
   const pages = pagesOfChapter(task.pages, chapter);
   if (pages.length === 0) return null;
+  const displayName = chapterDisplayName(task.chapters, chapter);
   return {
     ...task,
     id: `${task.id}::${chapter.id}`,
-    title: `${task.title}-${chapterDisplayName(task.chapters, chapter)}`,
+    title: includeBookTitle ? `${task.title}-${displayName}` : displayName,
     pages,
     chapters: [],
   };
 }
 
-/** 未分组页另存导出的文件名主干：`书名-未分组`（标签随界面语言）。 */
-export function unassignedFileStem(bookTitle: string): string {
-  return sanitizeFilename(`${bookTitle}-${tr("未分组")}`);
+/**
+ * 未分组页另存导出的文件名主干：默认 `书名-未分组`；includeBookTitle 为 false 时
+ * 只有 `未分组`（标签随界面语言）。
+ */
+export function unassignedFileStem(
+  bookTitle: string,
+  includeBookTitle = true,
+): string {
+  const label = tr("未分组");
+  return sanitizeFilename(includeBookTitle ? `${bookTitle}-${label}` : label);
 }
 
 /**
- * 为未分组页构造导出用的虚拟任务（title = `书名-未分组`）；
- * 没有未分组页时返回 null。
+ * 为未分组页构造导出用的虚拟任务（title 默认 `书名-未分组`；
+ * includeBookTitle 为 false 时只用 `未分组`）；没有未分组页时返回 null。
  */
-export function buildUnassignedTask(task: ComicTask): ComicTask | null {
+export function buildUnassignedTask(
+  task: ComicTask,
+  includeBookTitle = true,
+): ComicTask | null {
   const pages = unassignedPages(task.pages, task.chapters);
   if (pages.length === 0) return null;
+  const label = tr("未分组");
   return {
     ...task,
     id: `${task.id}::unassigned`,
-    title: `${task.title}-${tr("未分组")}`,
+    title: includeBookTitle ? `${task.title}-${label}` : label,
     pages,
     chapters: [],
   };
@@ -489,11 +553,13 @@ export interface TaskExportPlan {
  * 规划单本任务的导出：
  * - 未分话：整本一个任务；
  * - 已分话：每话一个任务；includeUnassigned 为 true 且存在未分组页时，
- *   追加一个「书名-未分组」任务。
+ *   追加一个未分组任务；
+ * - includeBookTitle 为 false 时，分话与未分组任务标题（即文件名）都不带书名前缀。
  */
 export function planTaskExport(
   task: ComicTask,
   includeUnassigned: boolean,
+  includeBookTitle = true,
 ): TaskExportPlan {
   const unassigned = unassignedPages(task.pages, task.chapters);
   if (task.chapters.length === 0) {
@@ -505,7 +571,7 @@ export function planTaskExport(
     };
   }
   const chapterTasks = task.chapters
-    .map((c) => buildChapterTask(task, c))
+    .map((c) => buildChapterTask(task, c, includeBookTitle))
     .filter((t): t is ComicTask => t !== null);
   if (chapterTasks.length === 0) {
     // 分话均为 0 页空话（或异常数据）时回退整本，避免导出空列表
@@ -518,7 +584,7 @@ export function planTaskExport(
   }
   const drafts = [...chapterTasks];
   if (includeUnassigned && unassigned.length > 0) {
-    const extra = buildUnassignedTask(task);
+    const extra = buildUnassignedTask(task, includeBookTitle);
     if (extra) drafts.push(extra);
   }
   return {

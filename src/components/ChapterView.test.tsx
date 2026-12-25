@@ -36,6 +36,7 @@ function render(
     selectMode?: boolean;
     selectedPaths?: Set<string>;
     zoom?: number;
+    chapterNoBookPrefix?: boolean;
   } = {},
 ): string {
   return renderToStaticMarkup(
@@ -45,11 +46,14 @@ function render(
       selectMode={opts.selectMode ?? false}
       selectedPaths={opts.selectedPaths ?? new Set()}
       zoom={opts.zoom}
+      chapterNoBookPrefix={opts.chapterNoBookPrefix ?? false}
+      onToggleChapterNoBookPrefix={noop}
       onSelectionChange={noop}
       onExitSelectMode={noop}
       onMovePages={noop}
       onReorderPages={noop}
       onReorderChapters={noop}
+      onSortChaptersByName={noop}
       onSetChapterNumbering={noop}
       onRemovePage={noop}
       onRenamePage={noop}
@@ -168,6 +172,25 @@ describe("分话视图：右键图片添加到已有话", () => {
     expect(src).not.toContain('window.addEventListener("scroll", onDismiss, true)');
   });
 
+  it("点击搜索框不会误关「添加到话」子菜单：忽略焦点滚动与瞬时失焦，指针离开延迟收起", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    // 菜单内按下后的短时间滚动视为 WebView 为露显光标触发的滚动定位，不收起菜单
+    expect(src).toContain("menuPointerDownAtRef.current = performance.now()");
+    expect(src).toContain(
+      "performance.now() - menuPointerDownAtRef.current < 500",
+    );
+    // window blur 延迟确认文档确实失焦才收起（输入法/聚焦输入框可能派发瞬时 blur）
+    expect(src).toContain("document.hasFocus()");
+    expect(src).toContain('window.addEventListener("blur", onWindowBlur)');
+    // 指针离开子菜单宿主延迟收起：聚焦搜索框时保持展开，重新进入则取消
+    expect(src).toContain("onPointerEnter={cancelSubmenuClose}");
+    expect(src).toContain("onPointerLeave={scheduleCloseSubmenu}");
+    expect(src).toContain(
+      "submenuRef.current?.contains(document.activeElement)",
+    );
+    expect(src).not.toContain("onPointerLeave={closeSubmenu}");
+  });
+
   it("英文界面右键菜单新增文案已本地化", () => {
     setLanguagePref("en");
     expect(translate("添加到话")).toBe("Add to chapter");
@@ -195,7 +218,7 @@ describe("分话视图：右键图片添加到已有话", () => {
     expect(src).toContain('className="ctx-submenu-search"');
     expect(src).toContain('className="ctx-submenu-list"');
     // 打开子菜单自动聚焦搜索框，输入即筛选
-    expect(src).toContain("submenuOpen) submenuSearchRef.current?.focus()");
+    expect(src).toContain("submenuSearchRef.current?.focus()");
     expect(src).toContain("handleSubmenuSearchKeyDown");
     // 输入法组词回车不触发选中；空结果时仍可关闭/清除
     expect(src).toContain("e.nativeEvent.isComposing");
@@ -380,7 +403,7 @@ describe("分话视图：直接选择图片与操作条联动的视图渲染", (
     expect(html).toContain("cg-thumb selectable");
     expect(html).toContain("cg-check");
     expect(html).toContain(
-      'title="001.jpg（点击选择，Ctrl/⌘ 多选，Shift 连选；双击查看大图，拖动可移动）"',
+      'title="001.jpg（单击勾选/取消，Ctrl/⌘ 单选，Shift 连选；双击查看大图，拖动可移动）"',
     );
     // 悬停重命名/删除按钮仍保留
     expect(html).toContain('aria-label="重命名第 1 页：001.jpg"');
@@ -393,7 +416,7 @@ describe("分话视图：直接选择图片与操作条联动的视图渲染", (
     });
     expect(html).toMatch(/class="cg-thumb selectable selected selection-active/);
     expect(html).toContain(
-      'title="001.jpg（已选中；Ctrl/⌘ 点击取消选择，拖动可移动）"',
+      'title="001.jpg（已选中；单击取消选择，拖动可移动）"',
     );
     expect(html).toContain("✓");
     // 选中后顶部由操作条接管，分话视图头部按钮隐藏
@@ -413,15 +436,16 @@ describe("分话视图：直接选择图片与操作条联动的视图渲染", (
     expect(html).toContain("--cg-act-size:36px");
   });
 
-  it("源码接入：直接选择、Ctrl/⌘ 切换、Shift 连选、空白/Esc 清空、拖动已选页与滚轮缩放", () => {
+  it("源码接入：单击切换 / Ctrl/⌘ 单选 / Shift 连选纯函数、按话全选、空白/Esc 清空、拖动已选页与滚轮缩放", () => {
     const src = Object.values(chapterViewSource)[0] ?? "";
     expect(src).toContain(
       "onSelect(page.path, e.shiftKey, e.ctrlKey || e.metaKey)",
     );
     expect(src).toContain("const handleThumbSelect = useCallback(");
-    expect(src).toContain("else if (toggleKey)");
-    expect(src).toContain("next.clear();");
-    expect(src).toContain("shiftKey && anchorRef.current !== null");
+    expect(src).toContain("nextChapterSelection({");
+    expect(src).toContain("toggleChapterGroupSelection(selectedPaths, paths, shouldSelect)");
+    expect(src).toContain('t("全选本话")');
+    expect(src).toContain('t("取消本话")');
     // 不再要求先进入选择模式即可点击选择
     expect(src).not.toContain("if (!selectMode) return;");
     // 空白点击清空
@@ -441,24 +465,53 @@ describe("分话视图：直接选择图片与操作条联动的视图渲染", (
     expect(src).toContain("--cg-col-min");
   });
 
+  it("选择态下话头部显示「全选本话 / 取消本话」，非选择态隐藏", () => {
+    const task = makeTask([
+      { id: "ch_1", name: "第一话", paths: ["/comic/001.jpg", "/comic/002.jpg"] },
+    ]);
+    const idle = render(task);
+    expect(idle).not.toContain("全选本话");
+    expect(idle).not.toContain("取消本话");
+
+    const partial = render(task, {
+      selectMode: true,
+      selectedPaths: new Set(["/comic/003.jpg"]),
+    });
+    expect(partial).toContain('title="勾选本话全部 2 页"');
+    expect(partial).toContain(">全选本话</button>");
+
+    const all = render(task, {
+      selectMode: true,
+      selectedPaths: new Set(["/comic/001.jpg", "/comic/002.jpg"]),
+    });
+    expect(all).toContain('title="取消本话已选 2 页"');
+    expect(all).toContain(">取消本话</button>");
+  });
+
   it("英文界面新增文案已本地化", () => {
     setLanguagePref("en");
     expect(
-      translate("单击选择 · Ctrl/⌘ 多选 · Shift 连选 · 拖动已选页移动"),
-    ).toContain("Click to select");
+      translate("单击勾选/取消 · Ctrl/⌘ 单选 · Shift 连选 · 拖动已选页移动"),
+    ).toBe(
+      "Click to toggle · Ctrl/⌘ to select only · Shift for range · Drag selected pages to move",
+    );
     expect(
-      translate("{{name}}（点击选择，Ctrl/⌘ 多选，Shift 连选；双击查看大图，拖动可移动）", {
+      translate("{{name}}（单击勾选/取消，Ctrl/⌘ 单选，Shift 连选；双击查看大图，拖动可移动）", {
         name: "001.jpg",
       }),
     ).toBe(
-      "001.jpg (click to select, Ctrl/⌘ to multi-select, Shift for range; double-click to view, drag to move)",
+      "001.jpg (click to toggle, Ctrl/⌘ to select only, Shift for range; double-click to view, drag to move)",
     );
     expect(
-      translate("{{name}}（已选中；Ctrl/⌘ 点击取消选择，拖动可移动）", {
+      translate("{{name}}（已选中；单击取消选择，拖动可移动）", {
         name: "001.jpg",
       }),
-    ).toBe("001.jpg (selected; Ctrl/⌘ click to deselect, drag to move)");
+    ).toBe("001.jpg (selected; click to deselect, drag to move)");
+    expect(translate("反选")).toBe("Invert selection");
+    expect(translate("全选本话")).toBe("Select chapter");
+    expect(translate("取消本话")).toBe("Deselect chapter");
     const html = render(chapterTask(), {
+      selectMode: true,
       selectedPaths: new Set(["/comic/001.jpg"]),
     });
     const text = html
@@ -466,5 +519,171 @@ describe("分话视图：直接选择图片与操作条联动的视图渲染", (
       .replaceAll("第一话", "")
       .replaceAll("001.jpg", "");
     expect(text).not.toMatch(/[\u4e00-\u9fff]/);
+  });
+});
+
+describe("分话视图：按名称整理话顺序", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  it("工具条「按名称排序」按钮：少于 2 话禁用并提示原因，2 话以上默认按正序整理", () => {
+    const none = render(makeTask());
+    expect(none).toContain('title="至少需要 2 个话才能按名称排序"');
+    expect(none).toMatch(
+      /<button[^>]*disabled=""[^>]*title="至少需要 2 个话才能按名称排序"[^>]*>按名称排序<span class="cv-sort-dir"[^>]*>↑<\/span><\/button>/,
+    );
+    const two = render(
+      makeTask([
+        { id: "c1", name: "女仆", paths: ["/comic/001.jpg"] },
+        { id: "c2", name: "第二话", paths: ["/comic/002.jpg"] },
+      ]),
+    );
+    expect(two).toContain(
+      'title="按话名自然正序整理（数字按大小、忽略大小写）；再次点击切换倒序"',
+    );
+    expect(two).not.toMatch(
+      /<button[^>]*disabled=""[^>]*title="按话名自然正序整理[^"]*"/,
+    );
+    expect(two).toContain('>按名称排序<span class="cv-sort-dir" aria-hidden="true">↑</span>');
+    // 选择模式下隐藏工具条按钮（沿用 cv-actions 不渲染的逻辑）
+    const selecting = render(
+      makeTask([
+        { id: "c1", name: "女仆", paths: ["/comic/001.jpg"] },
+        { id: "c2", name: "第二话", paths: ["/comic/002.jpg"] },
+      ]),
+      { selectMode: true, selectedPaths: new Set(["/comic/001.jpg"]) },
+    );
+    expect(selecting).not.toContain("按名称排序");
+  });
+
+  it("工具条按钮接入排序回调，首次正序、再次点击切换倒序", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain("onSortChaptersByName: (dir: \"asc\" | \"desc\") => void");
+    expect(src).toContain("onSortChaptersByName(chapterSortDir)");
+    expect(src).toContain(
+      'setChapterSortDir(chapterSortDir === "asc" ? "desc" : "asc")',
+    );
+    expect(src).toContain('t("按名称排序")');
+    expect(src).toContain(
+      't("按话名自然正序整理（数字按大小、忽略大小写）；再次点击切换倒序")',
+    );
+    expect(src).toContain('t("按话名自然倒序整理；再次点击切换正序")');
+    expect(src).toMatch(/disabled=\{busy \|\| chapters\.length < 2\}/);
+    // 切换任务时方向重置为正序
+    expect(src).toMatch(
+      /useEffect\(\(\) => \{\s*setChapterSortDir\("asc"\);\s*\}, \[task\.id\]\);/,
+    );
+  });
+
+  it("英文界面话名排序文案已本地化", () => {
+    setLanguagePref("en");
+    expect(translate("按名称排序")).toBe("Sort by name");
+    expect(translate("至少需要 2 个话才能按名称排序")).toBe(
+      "At least 2 chapters are needed to sort by name",
+    );
+    expect(translate("已按名称整理 {{n}} 话", { n: 3 })).toBe(
+      "Sorted 3 chapters by name",
+    );
+    expect(
+      translate("已按名称整理 {{n}} 话，并自动重命名 {{m}} 个默认话", {
+        n: 3,
+        m: 1,
+      }),
+    ).toBe("Sorted 3 chapters by name and auto-renamed 1 default chapter(s)");
+  });
+});
+
+describe("分话视图：话收起/展开与文件名不带书名", () => {
+  beforeEach(() => {
+    setLanguagePref("zh");
+  });
+
+  it("每个话头部带折叠按钮，工具条提供全部收起/展开", () => {
+    const html = render(
+      makeTask([
+        { id: "ch1", name: "第一话", paths: ["/comic/001.jpg"] },
+        { id: "ch2", name: "第二话", paths: ["/comic/002.jpg"] },
+      ]),
+    );
+    expect(html).toContain('class="cg-collapse"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('title="收起话内容"');
+    expect(html).toContain('aria-label="收起话内容"');
+    expect(html).toContain(">全部收起</button>");
+    expect(html).not.toContain(">全部展开</button>");
+    // 展开态仍渲染缩略图区
+    expect(html).toContain('class="cg-thumbs"');
+  });
+
+  it("切换分话工具条「文件名不带书名」开关：提示、激活态与导出按钮标题同步", () => {
+    const chapters: Chapter[] = [
+      { id: "ch1", name: "第一话", paths: ["/comic/001.jpg"] },
+    ];
+    const withPrefix = render(makeTask(chapters));
+    expect(withPrefix).toContain(">文件名不带书名</button>");
+    expect(withPrefix).toContain('aria-pressed="false"');
+    expect(withPrefix).toContain('title="导出为「测试漫画-第一话.cbz」"');
+
+    const noPrefix = render(makeTask(chapters), { chapterNoBookPrefix: true });
+    expect(noPrefix).toContain('aria-pressed="true"');
+    expect(noPrefix).toMatch(/cv-no-book-btn active/);
+    expect(noPrefix).toContain('title="导出为「第一话.cbz」"');
+    expect(noPrefix).not.toContain("测试漫画-第一话.cbz");
+
+    // 无分话时的空状态说明也随开关切换
+    const emptyDefault = render(makeTask());
+    expect(emptyDefault).toContain(
+      "每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
+    );
+    const emptyNoPrefix = render(makeTask(), { chapterNoBookPrefix: true });
+    expect(emptyNoPrefix).toContain(
+      "每话导出为「话名.cbz」（不带书名前缀）；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
+    );
+  });
+
+  it("源码接入：收起状态、全部收起/展开、按任务重置与头部已选计数", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain("const [collapsedChapters, setCollapsedChapters]");
+    expect(src).toContain("collapsed={collapsedChapters.has(chapter.id)}");
+    expect(src).toContain("onToggleCollapsed={() => toggleChapterCollapsed(chapter.id)}");
+    expect(src).toContain("const toggleAllCollapsed = () => {");
+    expect(src).toContain("allCollapsed ? t(\"全部展开\") : t(\"全部收起\")");
+    expect(src).toContain("{collapsed ? null : groupPages.length === 0 ? (");
+    expect(src).toContain("collapsed && selectedInGroup > 0 && (");
+    expect(src).toContain("t(\"已选 {{n}} 页\", { n: selectedInGroup })");
+    // 收起状态仅按当前任务保留，切换任务重置
+    expect(src).toMatch(/setCollapsedChapters\(new Set\(\)\);\s*\}, \[task\.id\]\);/);
+    // 收起后仍保留话分组节点（可接收拖拽移入）
+    expect(src).toContain("data-chapter-id={chapter.id}");
+  });
+
+  it("源码接入：分话工具条开关与导出标题去前缀", () => {
+    const src = Object.values(chapterViewSource)[0] ?? "";
+    expect(src).toContain('aria-pressed={chapterNoBookPrefix}');
+    expect(src).toContain("onClick={onToggleChapterNoBookPrefix}");
+    expect(src).toContain("noBookPrefix ? displayName : `${task.title}-${displayName}`");
+    expect(src).toContain("每话导出为「书名-话名.cbz」");
+    expect(src).toContain("每话导出为「话名.cbz」（不带书名前缀）");
+  });
+
+  it("英文界面：收起与不带书名文案已本地化且无中文残留", () => {
+    setLanguagePref("en");
+    const html = render(
+      makeTask([{ id: "ch1", name: "ChapOne", paths: ["/comic/001.jpg"] }]),
+      { chapterNoBookPrefix: true },
+    );
+    expect(html).toContain("Collapse chapter content");
+    expect(html).toContain("Collapse all");
+    expect(html).toContain("Omit book title in file name");
+    expect(html).toContain("Export as &quot;ChapOne.cbz&quot;");
+    const text = html.replaceAll("ChapOne", "").replaceAll("001.jpg", "");
+    expect(text).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(translate("全部收起")).toBe("Collapse all");
+    expect(translate("展开话内容")).toBe("Expand chapter content");
+    expect(translate("文件名不带书名")).toBe("Omit book title in file name");
+    expect(translate("话名（导出文件为「话名.cbz」）")).toBe(
+      'Chapter name (exported file is "ChapterName.cbz")',
+    );
   });
 });

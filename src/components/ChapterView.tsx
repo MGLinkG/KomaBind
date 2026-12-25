@@ -53,6 +53,10 @@ import {
   shouldDismissMenuOnScroll,
 } from "@/lib/chapterMenu";
 import { splitFilename } from "@/lib/filename";
+import {
+  nextChapterSelection,
+  toggleChapterGroupSelection,
+} from "@/lib/chapterSelection";
 import { useThumbnailSrc } from "@/lib/thumbnails";
 import type { CropScope } from "@/lib/crop";
 import type { ChapterViewerScope } from "@/lib/chapterViewerScope";
@@ -86,7 +90,7 @@ const CONTEXT_MENU_HEIGHT_BLANK = 56;
 /** 菜单与视口边缘的最小距离 */
 const CONTEXT_MENU_MARGIN = 8;
 /** 子菜单宽度估算（用于判断左右展开与横向避让） */
-const CONTEXT_SUBMENU_WIDTH = 228;
+const CONTEXT_SUBMENU_WIDTH = 300;
 
 type WindowKeyboardEvent = WindowEventMap["keydown"];
 type WindowPointerEvent = WindowEventMap["pointerdown"];
@@ -132,7 +136,7 @@ interface DropInfo {
 interface ChapterViewProps {
   task: ComicTask;
   busy: boolean;
-  /** 分话选择模式：点击缩略图勾选，支持 Shift 连选；拖动已选页可整组移动 */
+  /** 分话选择模式：单击勾选/取消，Ctrl/⌘ 单选、Shift 连选；拖动已选页可整组移动 */
   selectMode: boolean;
   selectedPaths: Set<string>;
   onSelectionChange: (next: Set<string>) => void;
@@ -143,6 +147,8 @@ interface ChapterViewProps {
   onReorderPages: (pages: PageImage[]) => void;
   /** 话排序（拖拽手柄或右键上移/下移）：把 activeId 的话移动到 overId 的位置 */
   onReorderChapters: (activeId: string, overId: string) => void;
+  /** 按话名整理话顺序（自然排序 / 倒序），由上层排序、自动重命名默认话并支持撤销 */
+  onSortChaptersByName: (dir: "asc" | "desc") => void;
   /** 按当前排序为全部话添加或移除序号前缀（只改展示前缀，不改原名，可撤销） */
   onSetChapterNumbering: (enabled: boolean) => void;
   onRemovePage: (index: number) => void;
@@ -169,6 +175,10 @@ interface ChapterViewProps {
   zoom?: number;
   /** Ctrl/⌘ + 滚轮缩放：在当前档位基础上 +1 / -1 */
   onZoomStep?: (dir: -1 | 1) => void;
+  /** 分话导出文件名与包内标题是否不带书名前缀（分话工具条开关，持久化） */
+  chapterNoBookPrefix: boolean;
+  /** 切换分话导出「文件名不带书名」开关 */
+  onToggleChapterNoBookPrefix: () => void;
 }
 
 interface ChapterThumbProps {
@@ -184,7 +194,8 @@ interface ChapterThumbProps {
   picked: boolean;
   dragDisabled: boolean;
   dropClass: string;
-  onSelect: (path: string, shiftKey: boolean, toggleKey: boolean) => void;
+  /** shiftKey=连选，exclusiveKey(Ctrl/⌘)=清空后仅选此页，其余=切换勾选 */
+  onSelect: (path: string, shiftKey: boolean, exclusiveKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
   onRemove: (path: string) => void;
@@ -194,7 +205,7 @@ interface ChapterThumbProps {
 /**
  * 分话视图缩略图：使用已预热的 512px 缩略图。
  * 支持组内拖拽排序、双击打开查看器、悬停重命名/删除；
- * 直接单击选择（Ctrl/⌘ 多选切换、Shift 连选）。
+ * 直接单击切换勾选（全选后可逐张取消，Ctrl/⌘ 单选、Shift 连选）。
  */
 function ChapterThumb({
   page,
@@ -306,8 +317,8 @@ function ChapterThumb({
   const title = selectable
     ? t(
         selected
-          ? "{{name}}（已选中；Ctrl/⌘ 点击取消选择，拖动可移动）"
-          : "{{name}}（点击选择，Ctrl/⌘ 多选，Shift 连选；双击查看大图，拖动可移动）",
+          ? "{{name}}（已选中；单击取消选择，拖动可移动）"
+          : "{{name}}（单击勾选/取消，Ctrl/⌘ 单选，Shift 连选；双击查看大图，拖动可移动）",
         { name: page.filename },
       )
     : t("{{name}}（双击查看大图，拖动可排序或移动归属）", { name: page.filename });
@@ -461,7 +472,11 @@ function ChapterGroup({
   dropInfo,
   overThumb,
   armed,
+  collapsed,
+  onToggleCollapsed,
+  noBookPrefix,
   onSelect,
+  onToggleGroupSelection,
   shouldIgnoreClick,
   onOpen,
   onRemove,
@@ -488,7 +503,14 @@ function ChapterGroup({
   overThumb: { path: string; cls: string } | null;
   /** 已在话分组上悬停确认（松手移入） */
   armed: boolean;
-  onSelect: (path: string, shiftKey: boolean, toggleKey: boolean) => void;
+  /** 是否收起缩略图区（只保留话头部，仍可接收拖入） */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  /** 分话导出文件名与包内标题是否不带书名前缀 */
+  noBookPrefix: boolean;
+  onSelect: (path: string, shiftKey: boolean, exclusiveKey: boolean) => void;
+  /** 按话全选 / 取消本话已选页面 */
+  onToggleGroupSelection: (paths: string[], shouldSelect: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
   onRemove: (path: string) => void;
@@ -536,6 +558,11 @@ function ChapterGroup({
     [task.pages, chapter],
   );
   const groupItems = useMemo(() => groupPages.map((p) => p.path), [groupPages]);
+  // 收起时在头部提示本话内已选中的页数
+  const selectedInGroup = useMemo(
+    () => groupPages.reduce((n, p) => n + (selectedPaths.has(p.path) ? 1 : 0), 0),
+    [groupPages, selectedPaths],
+  );
 
   useEffect(() => {
     if (!editing) return;
@@ -617,12 +644,34 @@ function ChapterGroup({
         transform: CSS.Transform.toString(sortTransform),
         transition: sortTransition,
       }}
-      className={`chapter-group ch-${colorIndex}${dropClass}${
+      className={`chapter-group ch-${colorIndex}${collapsed ? " collapsed" : ""}${dropClass}${
         chapterDragging ? " chapter-sorting" : ""
       }`}
       aria-label={t("话：{{name}}", { name: displayName })}
     >
       <header className="chapter-group-head">
+        <button
+          type="button"
+          className="cg-collapse"
+          onClick={onToggleCollapsed}
+          aria-expanded={!collapsed}
+          title={collapsed ? t("展开话内容") : t("收起话内容")}
+          aria-label={collapsed ? t("展开话内容") : t("收起话内容")}
+        >
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
         <button
           type="button"
           ref={setActivatorNodeRef}
@@ -664,6 +713,32 @@ function ChapterGroup({
         {groupPages.length > 0 && (
           <span className="cg-range">{chapterRangeLabel(task.pages, chapter)}</span>
         )}
+        {collapsed && selectedInGroup > 0 && (
+          <span className="cg-selected">{t("已选 {{n}} 页", { n: selectedInGroup })}</span>
+        )}
+        {selecting && groupPages.length > 0 && (() => {
+          const allSelected = selectedInGroup === groupPages.length;
+          return (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm cg-select-btn"
+              disabled={busy}
+              onClick={() =>
+                onToggleGroupSelection(
+                  groupPages.map((p) => p.path),
+                  !allSelected,
+                )
+              }
+              title={
+                allSelected
+                  ? t("取消本话已选 {{n}} 页", { n: selectedInGroup })
+                  : t("勾选本话全部 {{n}} 页", { n: groupPages.length })
+              }
+            >
+              {allSelected ? t("取消本话") : t("全选本话")}
+            </button>
+          );
+        })()}
         {showDropHint && (
           <span className={`cg-drop-hint${dropInfo.noop ? " noop" : ""}`} role="status">
             {dropInfo.text}
@@ -676,7 +751,7 @@ function ChapterGroup({
           onClick={() => onExportChapter(chapter.id)}
           disabled={actionsDisabled || groupPages.length === 0}
           title={t("导出为「{{name}}.cbz」", {
-            name: `${task.title}-${displayName}`,
+            name: noBookPrefix ? displayName : `${task.title}-${displayName}`,
           })}
         >
           {t("导出本话")}
@@ -702,7 +777,7 @@ function ChapterGroup({
           <TrashIcon size={14} />
         </button>
       </header>
-      {groupPages.length === 0 ? (
+      {collapsed ? null : groupPages.length === 0 ? (
         <div className="cg-empty">{t("这一话没有页面")}</div>
       ) : (
         <SortableContext items={groupItems} strategy={rectSortingStrategy}>
@@ -764,7 +839,7 @@ function UnassignedGroup({
   overThumb: { path: string; cls: string } | null;
   newChapterArmed: boolean;
   onCreateEmptyChapter: () => void;
-  onSelect: (path: string, shiftKey: boolean, toggleKey: boolean) => void;
+  onSelect: (path: string, shiftKey: boolean, exclusiveKey: boolean) => void;
   shouldIgnoreClick: () => boolean;
   onOpen: (path: string) => void;
   onRemove: (path: string) => void;
@@ -857,12 +932,14 @@ function EmptyStateCard({
   dragging,
   busy,
   canSelect,
+  noBookPrefix,
   onStartSelect,
 }: {
   name: string;
   dragging: boolean;
   busy: boolean;
   canSelect: boolean;
+  noBookPrefix: boolean;
   onStartSelect: () => void;
 }) {
   const t = useT();
@@ -874,9 +951,13 @@ function EmptyStateCard({
       <div className="cv-empty-desc">
         {t("点击「选择分话」勾选若干页后点「完成」或「打包为 1 话」。")}
         {t("也可以直接把缩略图拖到其他话或「未分组」调整归属。")}
-        {t(
-          "每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
-        )}
+        {noBookPrefix
+          ? t(
+              "每话导出为「话名.cbz」（不带书名前缀）；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
+            )
+          : t(
+              "每话导出为「书名-话名.cbz」；未分组的页面可用底部「打包当前为 CBZ」整本导出。",
+            )}
         {t("也可以把缩略图直接拖到这里新建一话。")}
       </div>
       <button
@@ -1058,6 +1139,7 @@ export default function ChapterView({
   onMovePages,
   onReorderPages,
   onReorderChapters,
+  onSortChaptersByName,
   onSetChapterNumbering,
   onRemovePage,
   onRenamePage,
@@ -1075,6 +1157,8 @@ export default function ChapterView({
   onStartSelect,
   zoom = 1,
   onZoomStep,
+  chapterNoBookPrefix,
+  onToggleChapterNoBookPrefix,
 }: ChapterViewProps) {
   const t = useT();
   const { pages, chapters } = task;
@@ -1138,11 +1222,6 @@ export default function ChapterView({
     for (const page of unassigned) order.push(page.path);
     return order;
   }, [pages, chapters, unassigned]);
-  const displayIndex = useMemo(
-    () => new Map(displayOrder.map((p, i) => [p, i])),
-    [displayOrder],
-  );
-
   // Shift 连选锚点（按分话视图显示顺序）
   const anchorRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1153,31 +1232,33 @@ export default function ChapterView({
   }, [selectedPaths.size]);
 
   /**
-   * 直接点击选择：单击单选（替换为当前页）；Ctrl/⌘ 点击切换多选；
-   * Shift 点击从锚点连选到当前页；锚点随每次点击更新。
+   * 直接点击选择：普通单击切换勾选（未选加入、已选取消，全选后可逐张排除）；
+   * Ctrl/⌘ 单击清空后仅选此页；Shift 点击从锚点连选到当前页；锚点随每次点击更新。
    */
   const handleThumbSelect = useCallback(
-    (path: string, shiftKey: boolean, toggleKey: boolean) => {
-      const clickedIndex = displayIndex.get(path);
-      if (clickedIndex === undefined) return;
-      const next = new Set(selectedPaths);
-      if (shiftKey && anchorRef.current !== null) {
-        const anchor = Math.min(Math.max(anchorRef.current, 0), displayOrder.length - 1);
-        const from = Math.min(anchor, clickedIndex);
-        const to = Math.max(anchor, clickedIndex);
-        for (let i = from; i <= to; i++) next.add(displayOrder[i]);
-      } else if (toggleKey) {
-        if (next.has(path)) next.delete(path);
-        else next.add(path);
-        anchorRef.current = clickedIndex;
-      } else {
-        next.clear();
-        next.add(path);
-        anchorRef.current = clickedIndex;
-      }
+    (path: string, shiftKey: boolean, exclusiveKey: boolean) => {
+      const { next, nextAnchor } = nextChapterSelection({
+        selected: selectedPaths,
+        displayOrder,
+        path,
+        shiftKey,
+        exclusiveKey,
+        anchor: anchorRef.current,
+      });
+      anchorRef.current = nextAnchor;
       onSelectionChange(next);
     },
-    [displayIndex, selectedPaths, displayOrder, onSelectionChange],
+    [selectedPaths, displayOrder, onSelectionChange],
+  );
+
+  /** 按话全选 / 取消本话已选页面：在现有勾选集合上只增减本话路径，不影响其他话。 */
+  const handleToggleGroupSelection = useCallback(
+    (paths: string[], shouldSelect: boolean) => {
+      onSelectionChange(
+        toggleChapterGroupSelection(selectedPaths, paths, shouldSelect),
+      );
+    },
+    [selectedPaths, onSelectionChange],
   );
 
   /** 点击列表空白（非缩略图/控件）清空当前选择 */
@@ -1544,6 +1625,12 @@ export default function ChapterView({
   const submenuTriggerRef = useRef<HTMLButtonElement>(null);
   const firstSubmenuItemRef = useRef<HTMLButtonElement>(null);
   const submenuSearchRef = useRef<HTMLInputElement>(null);
+  /** 子菜单延迟收起定时器（指针离开宿主后宽限一小段时间，期间回到子菜单则不收起） */
+  const submenuLeaveTimerRef = useRef<number | null>(null);
+  /** 用户是否已在子菜单内按下指针（点击搜索框）：是则指针移开、焦点仍在子菜单时保持展开 */
+  const submenuInteractedRef = useRef(false);
+  /** 最近一次在菜单内按下指针的时刻（ms）：用于忽略点击输入框时 WebView 露显光标触发的瞬时滚动 */
+  const menuPointerDownAtRef = useRef(-Infinity);
 
   // 操作集合：选择模式且有勾选时，任意位置（已选页/未选页/话头部/空白）均操作全部已选页；
   // 否则只操作右键命中的单页；未命中图片时为空白集合。
@@ -1592,18 +1679,52 @@ export default function ChapterView({
   const menuMode: "page" | "chapter" | "blank" =
     menuPaths.length > 0 ? "page" : menuChapter ? "chapter" : "blank";
 
+  /** 清理子菜单延迟收起定时器 */
+  const cancelSubmenuClose = useCallback(() => {
+    if (submenuLeaveTimerRef.current !== null) {
+      window.clearTimeout(submenuLeaveTimerRef.current);
+      submenuLeaveTimerRef.current = null;
+    }
+  }, []);
+
   const closeMenu = useCallback(() => {
+    cancelSubmenuClose();
+    submenuInteractedRef.current = false;
     setMenu(null);
     setSubmenuOpen(false);
     setSubmenuQuery("");
     setSubmenuShift(0);
-  }, []);
+  }, [cancelSubmenuClose]);
 
   const closeSubmenu = useCallback(() => {
+    cancelSubmenuClose();
+    submenuInteractedRef.current = false;
     setSubmenuOpen(false);
     setSubmenuQuery("");
     setSubmenuShift(0);
-  }, []);
+  }, [cancelSubmenuClose]);
+
+  /**
+   * 指针离开「添加到话」子菜单时延迟收起：
+   * - 宽限 180ms，指针短暂滑过菜单缝隙或点击时不会立刻把子菜单关掉；
+   * - 用户已点击子菜单内搜索框且焦点仍在子菜单内（正在输入筛选）时保持展开，不打断输入。
+   */
+  const scheduleCloseSubmenu = useCallback(() => {
+    cancelSubmenuClose();
+    submenuLeaveTimerRef.current = window.setTimeout(() => {
+      submenuLeaveTimerRef.current = null;
+      if (
+        submenuInteractedRef.current &&
+        submenuRef.current?.contains(document.activeElement)
+      ) {
+        return;
+      }
+      closeSubmenu();
+    }, 180);
+  }, [cancelSubmenuClose, closeSubmenu]);
+
+  // 卸载时清理延迟收起定时器，避免对已卸载组件调用状态更新
+  useEffect(() => cancelSubmenuClose, [cancelSubmenuClose]);
 
   const openMenu = useCallback(
     (x: number, y: number, target: MenuTarget) => {
@@ -1618,6 +1739,7 @@ export default function ChapterView({
         : target.kind === "chapter"
           ? CONTEXT_MENU_HEIGHT_CHAPTER
           : CONTEXT_MENU_HEIGHT_BLANK;
+      cancelSubmenuClose();
       setSubmenuOpen(false);
       setSubmenuQuery("");
       setSubmenuSide("right");
@@ -1635,7 +1757,7 @@ export default function ChapterView({
         chapterId: target.kind === "chapter" ? target.chapterId : null,
       });
     },
-    [busy, selecting, selectedPaths],
+    [busy, selecting, selectedPaths, cancelSubmenuClose],
   );
 
   // 解析事件目标：图片 / 话头部 / 空白；undefined 表示不处理
@@ -1688,7 +1810,11 @@ export default function ChapterView({
 
   // 子菜单展开后自动聚焦搜索框，打开即可直接输入筛选
   useEffect(() => {
-    if (submenuOpen) submenuSearchRef.current?.focus();
+    if (submenuOpen) {
+      // 程序化聚焦同样可能让 WebView 为露显光标滚动外层容器：记录时刻供滚动收起判定忽略
+      menuPointerDownAtRef.current = performance.now();
+      submenuSearchRef.current?.focus();
+    }
   }, [submenuOpen]);
 
   // 子菜单展开后测量视口边缘：右侧/底部不足时翻到左侧或向上平移
@@ -1720,7 +1846,12 @@ export default function ChapterView({
     if (!menu) return;
     const onPointerDown = (e: WindowPointerEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest(".ctx-menu")) return;
+      if (target?.closest(".ctx-menu")) {
+        // 记录菜单内按下时刻：点击搜索框时 WebView 可能为露显光标滚动外层容器，
+        // 紧随其后的滚动不是用户滚动菜单外内容，不应据此收起菜单
+        menuPointerDownAtRef.current = performance.now();
+        return;
+      }
       closeMenu();
     };
     const onKeyDown = (e: WindowKeyboardEvent) => {
@@ -1737,23 +1868,36 @@ export default function ChapterView({
         closeMenu();
       }
     };
-    const onDismiss = () => closeMenu();
+    const onResize = () => closeMenu();
+    // 聚焦输入框 / 切换输入法时 WebView 可能派发瞬时的 window blur：
+    // 下一轮事件循环确认文档确实失焦后才收起，避免点击搜索框时弹窗被误关
+    let blurTimer: number | null = null;
+    const onWindowBlur = () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        blurTimer = null;
+        if (typeof document !== "undefined" && document.hasFocus()) return;
+        closeMenu();
+      }, 0);
+    };
     // scroll 不冒泡但在捕获阶段会到达 window，需区分菜单内部滚动（子菜单滚轮/滚动条）与外部滚动
     const onScroll = (e: Event) => {
+      if (performance.now() - menuPointerDownAtRef.current < 500) return;
       if (!shouldDismissMenuOnScroll(e.target)) return;
       closeMenu();
     };
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onDismiss);
-    window.addEventListener("blur", onDismiss);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onDismiss);
-      window.removeEventListener("blur", onDismiss);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [menu, submenuOpen, closeMenu, closeSubmenu]);
 
@@ -1799,6 +1943,8 @@ export default function ChapterView({
 
   const openSubmenu = () => {
     if (menuTargetOptions.length === 0) return;
+    cancelSubmenuClose();
+    submenuInteractedRef.current = false;
     setSubmenuQuery("");
     setSubmenuShift(0);
     setSubmenuOpen(true);
@@ -1908,6 +2054,35 @@ export default function ChapterView({
     [dragState],
   );
 
+  // 按名称排序的下一次方向：首次正序（A→Z），再次点击切换倒序（Z→A）；切换任务重置
+  const [chapterSortDir, setChapterSortDir] = useState<"asc" | "desc">("asc");
+  useEffect(() => {
+    setChapterSortDir("asc");
+  }, [task.id]);
+
+  // 分话收起状态：仅当前会话按任务保留；切换任务后恢复全部展开（不持久化）
+  const [collapsedChapters, setCollapsedChapters] = useState<Set<string>>(
+    () => new Set(),
+  );
+  useEffect(() => {
+    setCollapsedChapters(new Set());
+  }, [task.id]);
+  const toggleChapterCollapsed = useCallback((id: string) => {
+    setCollapsedChapters((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const allCollapsed =
+    chapters.length > 0 && chapters.every((c) => collapsedChapters.has(c.id));
+  const toggleAllCollapsed = () => {
+    setCollapsedChapters(
+      allCollapsed ? new Set() : new Set(chapters.map((c) => c.id)),
+    );
+  };
+
   // 悬停在某个页缩略图上时的插入位置提示（同组排序 / 跨组前后）
   const overThumb = useMemo(() => {
     if (
@@ -1969,6 +2144,40 @@ export default function ChapterView({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
+              onClick={toggleAllCollapsed}
+              disabled={busy || chapters.length === 0}
+              title={
+                allCollapsed
+                  ? t("展开全部话的缩略图")
+                  : t("收起全部话的缩略图，只保留话头部")
+              }
+            >
+              {allCollapsed ? t("全部展开") : t("全部收起")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm cv-sort-btn"
+              onClick={() => {
+                onSortChaptersByName(chapterSortDir);
+                setChapterSortDir(chapterSortDir === "asc" ? "desc" : "asc");
+              }}
+              disabled={busy || chapters.length < 2}
+              title={
+                chapters.length < 2
+                  ? t("至少需要 2 个话才能按名称排序")
+                  : chapterSortDir === "asc"
+                    ? t("按话名自然正序整理（数字按大小、忽略大小写）；再次点击切换倒序")
+                    : t("按话名自然倒序整理；再次点击切换正序")
+              }
+            >
+              {t("按名称排序")}
+              <span className="cv-sort-dir" aria-hidden="true">
+                {chapterSortDir === "asc" ? "↑" : "↓"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
               onClick={() => onSetChapterNumbering(!numberingEnabled)}
               disabled={busy || chapters.length === 0}
               title={
@@ -1978,6 +2187,20 @@ export default function ChapterView({
               }
             >
               {numberingEnabled ? t("移除序号前缀") : t("添加序号前缀")}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-ghost btn-sm cv-no-book-btn${chapterNoBookPrefix ? " active" : ""}`}
+              onClick={onToggleChapterNoBookPrefix}
+              aria-pressed={chapterNoBookPrefix}
+              disabled={busy}
+              title={
+                chapterNoBookPrefix
+                  ? t("当前分话导出不带书名前缀：文件名为「话名.cbz」，包内标题同为话名（未分组另存为「未分组.cbz」）；点击恢复带书名")
+                  : t("开启后分话导出不带书名前缀：直接以「话名.cbz」导出，包内标题与未分组另存也只保留话名")
+              }
+            >
+              {t("文件名不带书名")}
             </button>
             <button
               type="button"
@@ -2019,6 +2242,7 @@ export default function ChapterView({
               dragging={dragState !== null}
               busy={busy}
               canSelect={pages.length > 0}
+              noBookPrefix={chapterNoBookPrefix}
               onStartSelect={onStartSelect}
             />
           )}
@@ -2043,7 +2267,11 @@ export default function ChapterView({
                 dropInfo={dropInfo}
                 overThumb={overThumb}
                 armed={armedId === chapterDropId(chapter.id)}
+                collapsed={collapsedChapters.has(chapter.id)}
+                onToggleCollapsed={() => toggleChapterCollapsed(chapter.id)}
+                noBookPrefix={chapterNoBookPrefix}
                 onSelect={handleThumbSelect}
+                onToggleGroupSelection={handleToggleGroupSelection}
                 shouldIgnoreClick={shouldIgnoreClick}
                 onOpen={(path) => openViewer(chapter.id, path)}
                 onRemove={handleRemovePath}
@@ -2123,7 +2351,8 @@ export default function ChapterView({
                   <div
                     ref={submenuHostRef}
                     className="ctx-submenu-host"
-                    onPointerLeave={closeSubmenu}
+                    onPointerEnter={cancelSubmenuClose}
+                    onPointerLeave={scheduleCloseSubmenu}
                   >
                     <button
                       ref={submenuTriggerRef}
@@ -2161,12 +2390,12 @@ export default function ChapterView({
                             aria-hidden="true"
                           >
                             <svg
-                              width="12"
-                              height="12"
+                              width="13"
+                              height="13"
                               viewBox="0 0 24 24"
                               fill="none"
                               stroke="currentColor"
-                              strokeWidth="2.2"
+                              strokeWidth="2.1"
                               strokeLinecap="round"
                               strokeLinejoin="round"
                             >
@@ -2182,6 +2411,9 @@ export default function ChapterView({
                             aria-label={t("搜索话")}
                             placeholder={t("搜索话…")}
                             value={submenuQuery}
+                            onPointerDown={() => {
+                              submenuInteractedRef.current = true;
+                            }}
                             onChange={(e) => setSubmenuQuery(e.target.value)}
                             onKeyDown={handleSubmenuSearchKeyDown}
                             autoComplete="off"
